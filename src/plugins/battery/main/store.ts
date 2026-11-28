@@ -5,7 +5,8 @@ import type {
   BatteryDevice,
   BatterySettings,
 } from "../shared/types";
-import { atomicJsonWrite, readJson } from "../../../main/fs-utils";
+import { readJson } from "../../../main/fs-utils";
+import { JsonWriteQueue } from "../../../main/json-write-queue";
 import type { Logger } from "../../../main/logger";
 import {
   DEFAULT_BATTERY_SETTINGS,
@@ -26,21 +27,6 @@ const EMPTY_DATA = (): BatteryStoreData => ({
   settings: { ...DEFAULT_BATTERY_SETTINGS },
 });
 
-const MIGRATED_DEVICE_FIELDS = [
-  "id",
-  "product",
-  "manufacturer",
-  "driverId",
-  "profile",
-  "customName",
-  "customIcon",
-  "order",
-  "hidden",
-  "alertThreshold",
-  "links",
-  "identity",
-] as const;
-
 export function migrateDevices(source: unknown): Record<string, BatteryDevice> {
   if (!source || typeof source !== "object") return {};
   const devices = (source as { devices?: unknown }).devices;
@@ -48,16 +34,39 @@ export function migrateDevices(source: unknown): Record<string, BatteryDevice> {
   const migrated: Record<string, BatteryDevice> = {};
   for (const [id, raw] of Object.entries(devices)) {
     if (!raw || typeof raw !== "object") continue;
-    const sourceDevice = raw as Record<string, unknown>;
-    const device: Record<string, unknown> = {};
-    for (const field of MIGRATED_DEVICE_FIELDS) {
-      if (sourceDevice[field] !== undefined) device[field] = sourceDevice[field];
-    }
-    if (typeof device.id !== "string") device.id = id;
-    if (typeof device.product !== "string") device.product = "未知设备";
-    if (typeof device.manufacturer !== "string") device.manufacturer = "";
-    if (typeof device.driverId !== "string") device.driverId = "generic";
-    migrated[id] = device as unknown as BatteryDevice;
+    const sourceDevice = raw as Partial<BatteryDevice>;
+    migrated[id] = {
+      id: typeof sourceDevice.id === "string" ? sourceDevice.id : id,
+      product:
+        typeof sourceDevice.product === "string"
+          ? sourceDevice.product
+          : "未知设备",
+      manufacturer:
+        typeof sourceDevice.manufacturer === "string"
+          ? sourceDevice.manufacturer
+          : "",
+      driverId:
+        typeof sourceDevice.driverId === "string"
+          ? sourceDevice.driverId
+          : "generic",
+      profile: sourceDevice.profile ?? null,
+      customName: sourceDevice.customName ?? null,
+      customIcon: sourceDevice.customIcon ?? null,
+      order:
+        typeof sourceDevice.order === "number"
+          ? sourceDevice.order
+          : null,
+      hidden: sourceDevice.hidden === true,
+      alertThreshold:
+        typeof sourceDevice.alertThreshold === "number"
+          ? sourceDevice.alertThreshold
+          : null,
+      links: Array.isArray(sourceDevice.links) ? sourceDevice.links : [],
+      identity:
+        typeof sourceDevice.identity === "string"
+          ? sourceDevice.identity
+          : null,
+    };
   }
   return migrated;
 }
@@ -65,13 +74,17 @@ export function migrateDevices(source: unknown): Record<string, BatteryDevice> {
 export class BatteryStore {
   readonly filePath: string;
   private data: BatteryStoreData = EMPTY_DATA();
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly writes: JsonWriteQueue;
 
   private constructor(
     rootDir: string,
-    private readonly logger: Logger | null = null,
+    logger: Logger | null = null,
   ) {
     this.filePath = join(rootDir, "battery-hub.json");
+    this.writes = new JsonWriteQueue(this.filePath, (error) => {
+      logger?.error("电量数据保存失败", { error });
+      console.error("电量数据保存失败", error);
+    });
   }
 
   static async create(
@@ -197,12 +210,6 @@ export class BatteryStore {
   }
 
   private async persist(): Promise<void> {
-    this.writeChain = this.writeChain
-      .then(() => atomicJsonWrite(this.filePath, this.data))
-      .catch((error) => {
-        this.logger?.error("电量数据保存失败", { error });
-        console.error("电量数据保存失败", error);
-      });
-    await this.writeChain;
+    await this.writes.enqueue(this.data);
   }
 }

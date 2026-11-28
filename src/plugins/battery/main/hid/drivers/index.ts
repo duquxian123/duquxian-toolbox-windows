@@ -29,16 +29,16 @@ const knownDrivers = [
   playstation,
   mosart,
   hidpp,
-] as unknown as BatteryDriver[];
+] satisfies BatteryDriver[];
 
 const byId = new Map(knownDrivers.map((driver) => [driver.id, driver]));
 
 export function detectDriver(device: BatteryLogicalDevice): BatteryDriver | null {
-  return knownDrivers.find((driver) => driver.matches(device)) ?? null;
+  return knownDrivers.find((driver) => driver.matches?.(device)) ?? null;
 }
 
 export function driverById(id: string): BatteryDriver {
-  return byId.get(id) ?? generic as unknown as BatteryDriver;
+  return byId.get(id) ?? generic;
 }
 
 export async function readBattery(
@@ -46,7 +46,11 @@ export async function readBattery(
   device: BatteryLogicalDevice,
   profile: BatteryCalibrationProfile | null,
 ): Promise<BatteryReading> {
-  return driverById(driverId).readBattery(device, profile);
+  const driver = driverById(driverId);
+  if (!driver.readBattery) {
+    throw new Error(`driver ${driverId} does not support polling`);
+  }
+  return driver.readBattery(device, profile);
 }
 
 export { generic };

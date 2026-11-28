@@ -3,7 +3,7 @@ import { parseFrame as parseJzM7Frame } from "../main/hid/drivers/jzm7";
 import {
   estimateHoursLeft,
   lastChargedAt,
-} from "../main/estimate";
+} from "../shared/estimate";
 import {
   HISTORY_MAX_POINTS,
   pushBatteryHistory,

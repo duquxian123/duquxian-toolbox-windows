@@ -6,6 +6,10 @@ import type {
   BatteryReading,
 } from "../../shared/types";
 import type { BatteryLogicalDevice } from "./catalog";
+import type {
+  BatteryWorkerPayload,
+  BatteryWorkerResponse,
+} from "./protocol";
 
 const WORKER = join(app.getAppPath(), "out", "main", "battery-worker.js");
 const WORKER_EXITED = "battery hid worker exited";
@@ -27,7 +31,7 @@ export class BatteryHidClient {
   private readonly pending = new Map<number, Pending>();
 
   enumerate(): Promise<BatteryLogicalDevice[]> {
-    return this.call("enumerate", [], 8000) as Promise<BatteryLogicalDevice[]>;
+    return this.call<BatteryLogicalDevice[]>(8000, { cmd: "enumerate" });
   }
 
   async readBattery(
@@ -35,9 +39,13 @@ export class BatteryHidClient {
     device: BatteryLogicalDevice,
     profile: BatteryCalibrationProfile | null,
   ): Promise<BatteryReading> {
-    const read = () => this.call("readBattery", [driverId, device, profile], 12000);
+    const read = () =>
+      this.call<BatteryReading>(12000, {
+        cmd: "readBattery",
+        args: [driverId, device, profile],
+      });
     try {
-      return await read() as BatteryReading;
+      return await read();
     } catch (error) {
       if (workerExited(error)) {
         return await read() as BatteryReading;
@@ -47,12 +55,17 @@ export class BatteryHidClient {
   }
 
   identify(driverId: string, device: BatteryLogicalDevice): Promise<string | null> {
-    return this.call("identify", [driverId, device], 4000) as Promise<string | null>;
+    return this.call<string | null>(4000, {
+      cmd: "identify",
+      args: [driverId, device],
+    });
   }
 
   capture(device: BatteryLogicalDevice): Promise<BatteryCalibrationFrame[]> {
-    return this.call("capture", [device], 45000)
-      .finally(() => this.kill()) as Promise<BatteryCalibrationFrame[]>;
+    return this.call<BatteryCalibrationFrame[]>(45000, {
+      cmd: "capture",
+      args: [device],
+    }).finally(() => this.kill());
   }
 
   stop(): void {
@@ -67,9 +80,8 @@ export class BatteryHidClient {
     child.stderr?.on("data", (chunk: Buffer) => {
       this.workerError = `${this.workerError}${chunk.toString()}`.slice(-2000);
     });
-    child.on("message", (message: unknown) => {
-      const response = message as { id?: number; ok?: boolean; result?: unknown; error?: string };
-      if (typeof response.id !== "number") return;
+    child.on("message", (message: BatteryWorkerResponse) => {
+      const response = message;
       const pending = this.pending.get(response.id);
       if (!pending) return;
       this.pending.delete(response.id);
@@ -87,7 +99,10 @@ export class BatteryHidClient {
     });
   }
 
-  private call(command: string, args: unknown[], timeoutMs: number): Promise<unknown> {
+  private call<T>(
+    timeoutMs: number,
+    payload: BatteryWorkerPayload,
+  ): Promise<T> {
     return new Promise((resolve, reject) => {
       if (!this.child) {
         try {
@@ -101,11 +116,15 @@ export class BatteryHidClient {
       const timer = setTimeout(() => {
         if (!this.pending.has(id)) return;
         this.pending.delete(id);
-        reject(new Error(`${command} timed out`));
+        reject(new Error(`${payload.cmd} timed out`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, {
+        resolve: (value) => resolve(value as T),
+        reject,
+        timer,
+      });
       try {
-        this.child!.postMessage({ id, cmd: command, args });
+        this.child!.postMessage({ id, ...payload });
       } catch (error) {
         this.pending.delete(id);
         clearTimeout(timer);

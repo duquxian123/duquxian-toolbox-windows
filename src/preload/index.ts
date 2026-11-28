@@ -25,8 +25,6 @@ const api: CoreToolboxApi = {
     ipcRenderer.invoke("toolbox:get-bootstrap"),
   updateSettings: (patch: Partial<CoreSettings>): Promise<CoreSettings> =>
     ipcRenderer.invoke("settings:update", patch),
-  showMainWindow: (section?: string) =>
-    ipcRenderer.invoke("app:show-main", section),
   quit: () => ipcRenderer.invoke("app:quit"),
   getLogs: () => ipcRenderer.invoke("toolbox:get-logs"),
   reportLog: (level, message, data) =>

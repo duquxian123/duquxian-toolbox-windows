@@ -1,35 +1,50 @@
 import { listLogicalDevices } from "./hid/catalog";
 import { driverById, readBattery } from "./hid/drivers";
 import { capture } from "./hid/inspector";
+import type {
+  BatteryWorkerRequest,
+  BatteryWorkerResult,
+  BatteryWorkerResponse,
+} from "./hid/protocol";
 
-const parentPort = (process as unknown as {
-  parentPort: {
-    on(event: "message", listener: (event: { data: unknown }) => void): void;
-    postMessage(message: unknown): void;
-  };
-}).parentPort;
+const parentPort = process.parentPort;
 
-async function handle(command: string, args: unknown[]): Promise<unknown> {
-  if (command === "enumerate") return listLogicalDevices();
-  if (command === "readBattery") {
-    return readBattery(args[0] as string, args[1] as never, args[2] as never);
+async function handle(request: BatteryWorkerRequest): Promise<unknown> {
+  if (request.cmd === "enumerate") {
+    return listLogicalDevices();
   }
-  if (command === "identify") {
-    const driver = driverById(args[0] as string);
+  if (request.cmd === "readBattery") {
+    return readBattery(...request.args);
+  }
+  if (request.cmd === "identify") {
+    const [driverId, device] = request.args;
+    const driver = driverById(driverId);
     if (!driver.identify) throw new Error("driver cannot identify");
-    return driver.identify(args[1] as never);
+    return driver.identify(device);
   }
-  if (command === "capture") return capture(args[0] as never);
-  throw new Error(`unknown hid command: ${command}`);
+  if (request.cmd === "capture") {
+    return capture(request.args[0]);
+  }
+  throw new Error("unknown hid command");
 }
 
 parentPort.on("message", ({ data }) => {
-  const message = data as { id: number; cmd: string; args?: unknown[] };
-  void handle(message.cmd, message.args ?? [])
-    .then((result) => parentPort.postMessage({ id: message.id, ok: true, result }))
-    .catch((error: unknown) => parentPort.postMessage({
-      id: message.id,
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    }));
+  const request = data as BatteryWorkerRequest;
+  void handle(request)
+    .then((result) => {
+      const response: BatteryWorkerResponse = {
+        id: request.id,
+        ok: true,
+        result: result as BatteryWorkerResult,
+      };
+      parentPort.postMessage(response);
+    })
+    .catch((error: unknown) => {
+      const response: BatteryWorkerResponse = {
+        id: request.id,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+      parentPort.postMessage(response);
+    });
 });

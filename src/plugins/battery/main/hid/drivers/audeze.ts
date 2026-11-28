@@ -1,7 +1,9 @@
-// @ts-nocheck
 import { execFile } from "node:child_process";
 import { pad } from "../exchange";
 import { batteryResourcePath } from "../../paths";
+import type { BatteryHidChannel, BatteryLogicalDevice } from "../catalog";
+import type { BatteryReading } from "../../../shared/types";
+import type { BatteryFrame } from "./types";
 
 const AUDEZE = 0x3329;
 const PRODUCTS = new Set([0x4b19, 0x4b18, 0x4b29, 0x4b28]);
@@ -15,22 +17,24 @@ const TYPE_RESULT = 0x5d;
 const CMD = [0xd6, 0x0c];
 const SCRIPT_TIMEOUT_MS = 6000;
 const COMMAND = { usagePage: 0xff13, usage: 0x01 };
-const preference = (channel) => (
+const preference = (channel: BatteryHidChannel): number => (
   channel.usagePage === COMMAND.usagePage && channel.usage === COMMAND.usage ? 2 : Number(channel.usagePage >= 0xff00)
 );
 
-export function matches(device) {
+export function matches(device: BatteryLogicalDevice): boolean {
   return device.vendorId === AUDEZE && PRODUCTS.has(device.productId);
 }
 
-export function buildRequest() {
+export function buildRequest(): BatteryFrame {
   const body = [...CMD, 0x00];
   const message = [MARKER, 0x5a, body.length, 0x00, ...body];
   return pad([REPORT_OUT, message.length, ROUTE_HEADSET, ...message], REPORT_SIZE);
 }
 
-export function parseReports(reports) {
-  const stream = [];
+export function parseReports(
+  reports: BatteryFrame[],
+): BatteryReading | { off: true } | null {
+  const stream: number[] = [];
   for (const report of reports) {
     const length = report[1];
     if (length > 0) stream.push(...report.slice(FRAGMENT_OFFSET, FRAGMENT_OFFSET + length));
@@ -54,11 +58,11 @@ export function parseReports(reports) {
   return null;
 }
 
-export function candidates(device) {
+export function candidates(device: BatteryLogicalDevice): BatteryHidChannel[] {
   return [...device.channels].sort((a, b) => preference(b) - preference(a));
 }
 
-function exchange(channelPath) {
+function exchange(channelPath: string): Promise<BatteryFrame[]> {
   const hex = buildRequest().map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return new Promise((resolve, reject) => {
     execFile(
@@ -88,18 +92,20 @@ function exchange(channelPath) {
   });
 }
 
-export async function readBattery(device) {
+export async function readBattery(
+  device: BatteryLogicalDevice,
+): Promise<BatteryReading> {
   let lastError = new Error("no command channel");
   for (const channel of candidates(device)) {
     let reports;
     try {
       reports = await exchange(channel.path);
     } catch (error) {
-      lastError = error;
+      lastError = error instanceof Error ? error : new Error(String(error));
       continue;
     }
     const reading = parseReports(reports);
-    if (reading && !reading.off) return reading;
+    if (reading && !("off" in reading)) return reading;
     throw new Error("headset is off");
   }
   throw lastError;

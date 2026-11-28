@@ -1,8 +1,7 @@
-import { useState, type ComponentType } from "react";
+import { useState } from "react";
 import type { CoreSettings, ThemeMode } from "@shared/types";
-import { PluginErrorBoundary } from "../components/PluginErrorBoundary";
-import type { Notify, PluginPageProps } from "../plugin/types";
-import { errorMessage } from "../utils";
+import type { Notify } from "../plugin/types";
+import { notifyError } from "../utils";
 import { LogViewer } from "./LogViewer";
 
 export function SettingsPage({
@@ -10,17 +9,11 @@ export function SettingsPage({
   settings,
   onSettingsChanged,
   notify,
-  pluginSections,
 }: {
   version: string;
   settings: CoreSettings;
   onSettingsChanged: (settings: CoreSettings) => void;
   notify: Notify;
-  pluginSections: Array<{
-    id: string;
-    label: string;
-    Section: ComponentType<PluginPageProps>;
-  }>;
 }) {
   const [logsOpen, setLogsOpen] = useState(false);
 
@@ -33,7 +26,7 @@ export function SettingsPage({
       onSettingsChanged(updated);
       notify(success);
     } catch (error) {
-      notify(errorMessage(error), "error");
+      notifyError(notify, error);
     }
   };
 
@@ -92,19 +85,6 @@ export function SettingsPage({
           </div>
         </div>
       </section>
-
-      {pluginSections.map((plugin) => {
-        const Section = plugin.Section;
-        return (
-          <PluginErrorBoundary
-            key={plugin.id}
-            pluginId={plugin.id}
-            compact
-          >
-            <Section notify={notify} />
-          </PluginErrorBoundary>
-        );
-      })}
 
       <section className="settings-group">
         <h2 className="settings-group-title">关于</h2>

@@ -1,6 +1,8 @@
-// @ts-nocheck
 import { findChannel } from "../catalog";
 import * as session from "../session";
+import type { BatteryHidChannel, BatteryLogicalDevice } from "../catalog";
+import type { BatteryReading } from "../../../shared/types";
+import type { BatteryFrame } from "./types";
 
 const VENDOR_ID = 0x369b;
 const PRODUCT_ID = 0x04f4;
@@ -11,22 +13,27 @@ export const QUERY_REPORT = Buffer.alloc(64);
 QUERY_REPORT[0] = 0xa0;
 QUERY_REPORT[1] = 0x50;
 
-const channelOf = (device) => findChannel(device, USAGE_PAGE, USAGE);
+const channelOf = (
+  device: BatteryLogicalDevice,
+): BatteryHidChannel | undefined =>
+  findChannel(device, USAGE_PAGE, USAGE);
 
-export function matches(device) {
+export function matches(device: BatteryLogicalDevice): boolean {
   return device.vendorId === VENDOR_ID &&
     device.productId === PRODUCT_ID &&
     !!channelOf(device);
 }
 
-export function parseFrame(frame) {
+export function parseFrame(frame: BatteryFrame): BatteryReading | null {
   if (frame.length < 9 || frame[0] !== INPUT_REPORT_ID || frame[1] !== 0x50) return null;
   const capacity = frame[8];
   if (!(capacity > 0 && capacity <= 100)) return null;
   return { capacity, charging: null, voltageMv: null, raw: frame.slice(0, 20) };
 }
 
-export async function readBattery(device) {
+export async function readBattery(
+  device: BatteryLogicalDevice,
+): Promise<BatteryReading> {
   const channel = channelOf(device);
   if (!channel) throw new Error("no JZ M7 vendor channel");
   const handle = await session.acquire(channel.path);

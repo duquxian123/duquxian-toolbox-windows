@@ -1,5 +1,4 @@
 import * as HID from "node-hid";
-import type { BatteryLiveDevice } from "../../shared/types";
 
 export interface BatteryHidChannel {
   path: string;
@@ -51,17 +50,4 @@ export function findChannel(
 ): BatteryHidChannel | undefined {
   const onPage = device.channels.filter((channel) => channel.usagePage === usagePage);
   return onPage.find((channel) => usage === undefined || channel.usage === usage) ?? onPage[0];
-}
-
-export function toBatteryLiveDevices(devices: BatteryLogicalDevice[]): BatteryLiveDevice[] {
-  return devices.map((device) => ({
-    id: device.id,
-    product: device.product,
-    manufacturer: device.manufacturer,
-    serialNumber: device.serialNumber,
-    vendorId: device.vendorId,
-    productId: device.productId,
-    channelCount: device.channels.length,
-    suggestedDriver: null,
-  }));
 }

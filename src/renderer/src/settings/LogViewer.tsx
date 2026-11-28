@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppLogSnapshot } from "@shared/types";
 import type { Notify } from "../plugin/types";
-import { errorMessage } from "../utils";
+import { notifyError } from "../utils";
 
 export function LogViewer({
   onClose,
@@ -19,7 +19,7 @@ export function LogViewer({
     try {
       setSnapshot(await window.toolbox.getLogs());
     } catch (error) {
-      notify(errorMessage(error), "error");
+      notifyError(notify, error);
     } finally {
       setLoading(false);
     }
@@ -55,7 +55,7 @@ export function LogViewer({
       await navigator.clipboard.writeText(snapshot.content);
       notify("日志已复制到剪贴板");
     } catch (error) {
-      notify(errorMessage(error), "error");
+      notifyError(notify, error);
     } finally {
       setCopying(false);
     }
@@ -117,7 +117,7 @@ export function LogViewer({
         </pre>
 
         <footer className="log-dialog-foot">
-          复制后可直接粘贴到聊天中。日志不会包含截图图像、剪贴板内容或窗口标题。
+          复制后可直接粘贴到聊天中。日志不会包含剪贴板内容或窗口标题。
         </footer>
       </section>
     </div>

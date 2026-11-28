@@ -24,14 +24,3 @@ https://github.com/MikeKovarik/exifr
 exifr is Copyright (c) 2020 Mike Kovařík, Mutiny.cz and licensed under the
 MIT License. The complete license text is included at
 `licenses/exifr-MIT.txt`.
-
-## llvm-mingw runtime
-
-The Windows Graphics Capture helper is compiled with llvm-mingw and includes
-statically linked LLVM libc++ runtime components:
-
-https://github.com/mstorsjo/llvm-mingw
-
-The runtime is licensed under the Apache License v2.0 with LLVM Exceptions.
-The complete license text is included at
-`licenses/llvm-mingw-Apache-2.0-with-LLVM-exception.txt`.

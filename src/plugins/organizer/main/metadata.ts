@@ -1,4 +1,4 @@
-import { open, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { extname } from "node:path";
 
 const MP4_EXTENSIONS = new Set([".mp4", ".mov", ".m4v"]);
@@ -178,9 +178,4 @@ export async function resolveTakenTime(
     return { takenAt: capturedTime, captured: true };
   }
   return { takenAt: mtime, captured: false };
-}
-
-export async function fileMtime(filePath: string): Promise<Date> {
-  const info = await stat(filePath);
-  return info.mtime;
 }

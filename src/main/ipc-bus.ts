@@ -10,17 +10,17 @@ export class IpcBus {
   handle<T>(
     channel: string,
     handler: (payload: unknown, event: IpcMainInvokeEvent) => T | Promise<T>,
-    options: { roles?: string[] } = {},
   ): void {
     if (this.handlers.has(channel)) {
       throw new Error(`IPC 通道 ${channel} 已存在`);
     }
-    const roles = options.roles ?? ["main"];
     ipcMain.handle(channel, async (event, payload) => {
-      const role = this.windows.roleFor(event.sender);
-      const allowed =
-        role !== null && (roles.includes(role) || roles.includes("*"));
-      if (!allowed) {
+      const window = this.windows.mainWindow;
+      if (
+        !window ||
+        window.isDestroyed() ||
+        event.sender !== window.webContents
+      ) {
         throw new Error("无权执行此操作");
       }
       return handler(payload, event);

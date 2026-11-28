@@ -11,7 +11,4 @@ export interface PluginRendererModule {
   id: string;
   Icon: ComponentType<{ size?: number }>;
   Page: ComponentType<PluginPageProps>;
-  SettingsSection?: ComponentType<PluginPageProps>;
-  /** 独立窗口视图，例如截图覆盖层与贴图窗。 */
-  views?: Record<string, ComponentType<{ params: URLSearchParams }>>;
 }

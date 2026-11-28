@@ -1,8 +1,10 @@
-// @ts-nocheck
 import type {
+  BatteryCalibrationFrame,
   BatteryDevice,
   BatteryDeviceRoute,
+  BatteryDiagnosticResult,
   BatteryLiveDevice,
+  BatteryReading,
   BatterySettings,
 } from "../shared/types";
 import { BatteryHidClient } from "./hid/client";
@@ -10,11 +12,12 @@ import { detectDriver, driverById } from "./hid/drivers";
 import type { BatteryLogicalDevice } from "./hid/catalog";
 import { pushBatteryHistory } from "./history";
 import { identityOf, routesOf } from "./identity";
+import { listBatteryCandidates } from "./discovery";
+import { runBatteryDiagnostics } from "./diagnostics";
 import {
   getSystemBattery,
   hasSystemBatteryScan,
   isSystemBatteryId,
-  listSystemBatteries,
   scanSystemBatteries,
   startSystemBatteryWatcher,
   stopSystemBatteryWatcher,
@@ -38,6 +41,14 @@ const TREND_LEN = 4;
 const TURNED_OFF = /\bis off$/i;
 const NOT_ANSWERING = /\bis not answering$/i;
 
+type DevicePollResult =
+  | { status: "ok"; reading: BatteryReading }
+  | {
+      status: "error";
+      error: unknown;
+      route: BatteryDeviceRoute | null;
+    };
+
 export class BatteryManager {
   private timer: NodeJS.Timeout | null = null;
   private polling = false;
@@ -45,10 +56,9 @@ export class BatteryManager {
   private liveCache: BatteryLiveDevice[] | null = null;
   private logicalCache: BatteryLogicalDevice[] = [];
   private liveCacheAt = 0;
-  private readonly identities = new Map<string, string | null>();
   private readonly trend = new Map<string, number[]>();
   private onUpdate: (device: BatteryDevice) => void = () => {};
-  private onDevicesChanged: (id?: string | null) => void = () => {};
+  private onDevicesChanged: () => void = () => {};
   private readonly hid = new BatteryHidClient();
 
   constructor(
@@ -59,24 +69,26 @@ export class BatteryManager {
 
   setListeners(
     onUpdate: (device: BatteryDevice) => void,
-    onDevicesChanged: (id?: string | null) => void,
+    onDevicesChanged: () => void,
   ): void {
     this.onUpdate = onUpdate;
     this.onDevicesChanged = onDevicesChanged;
   }
 
   async start(): Promise<void> {
-    this.stopTimer();
-    const interval = Math.max(10, this.store.getSettings().pollIntervalSec) * 1000;
-    this.logger.info("电量轮询已启动", { intervalSec: interval / 1000 });
+    this.schedulePolling();
     await this.safePoll();
-    this.timer = setInterval(() => void this.safePoll(), interval);
   }
 
   restart(): void {
+    this.schedulePolling();
+    void this.safePoll();
+  }
+
+  private schedulePolling(): void {
     this.stopTimer();
     const interval = Math.max(10, this.store.getSettings().pollIntervalSec) * 1000;
-    void this.safePoll();
+    this.logger.info("电量轮询已启动", { intervalSec: interval / 1000 });
     this.timer = setInterval(() => void this.safePoll(), interval);
   }
 
@@ -93,54 +105,10 @@ export class BatteryManager {
   }
 
   async listCandidates(): Promise<BatteryLiveDevice[]> {
-    let hidDevices;
-    let systemDevices;
-    try {
-      [hidDevices, systemDevices] = await Promise.all([
-        this.hid.enumerate(),
-        scanSystemBatteries(),
-      ]);
-    } catch (error) {
-      this.logger.error("电量设备扫描失败", { error });
-      throw error;
-    }
-    this.logger.info("电量设备扫描完成", {
-      hidCount: hidDevices.length,
-      windowsCount: systemDevices.length,
-    });
-    const claimed = new Set(
-      Object.values(this.store.getDevices()).flatMap(
-        (device) => routesOf(device).map((route) => route.id),
-      ),
-    );
-    const hid = hidDevices.map((device) => {
-      const suggestedDriver = detectDriver(device)?.id ?? null;
-      return {
-        id: device.id,
-        product: suggestedDriver === "gamesir-connect"
-          ? "GameSir Nova 2 Lite（启明星2）"
-          : device.product,
-        manufacturer: suggestedDriver === "gamesir-connect" ? "GameSir" : device.manufacturer,
-        serialNumber: device.serialNumber,
-        vendorId: device.vendorId,
-        productId: device.productId,
-        channelCount: device.channels.length,
-        suggestedDriver,
-      };
-    });
-    const windows = systemDevices.map((device) => ({
-      id: device.id,
-      product: device.name,
-      manufacturer: device.kind === "xinput" ? "Xbox 无线控制器" : "Bluetooth",
-      channelCount: 0,
-      suggestedDriver: "system",
-    }));
-    return [...windows, ...hid]
-      .filter((device) => !claimed.has(device.id))
-      .sort((a, b) => Number(!!b.suggestedDriver) - Number(!!a.suggestedDriver));
+    return listBatteryCandidates(this.hid, this.store, this.logger);
   }
 
-  async captureCalibration(id: string) {
+  async captureCalibration(id: string): Promise<BatteryCalibrationFrame[]> {
     return this.withPollingPaused(async () => {
       const live = (await this.hid.enumerate()).find((device) => device.id === id);
       if (!live) throw new Error("设备未连接");
@@ -159,65 +127,8 @@ export class BatteryManager {
     return settings;
   }
 
-  async diagnostics() {
-    const checks = [];
-    let devices = [];
-    try {
-      devices = await this.hid.enumerate();
-      checks.push({
-        id: "hid",
-        title: "HID 电量读取",
-        status: "ok",
-        detail: "node-hid 工作进程能够枚举外设。",
-      });
-    } catch (error) {
-      this.logger.warn("HID 电量读取检查失败", { error });
-      checks.push({
-        id: "hid",
-        title: "HID 电量读取",
-        status: "fail",
-        detail: error instanceof Error ? error.message : String(error),
-        fix: "重新启动工具箱；如果仍然失败，请重新安装包含 node-hid 的版本。",
-      });
-    }
-    checks.push({
-      id: "devices",
-      title: "已添加设备",
-      status: Object.keys(this.store.getDevices()).length ? "ok" : "warn",
-      detail: Object.keys(this.store.getDevices()).length
-        ? `已配置 ${Object.keys(this.store.getDevices()).length} 个设备。`
-        : "尚未添加无线外设。",
-    });
-    checks.push({
-      id: "windows-battery",
-      title: "Windows 电量回退",
-      status: hasSystemBatteryScan() ? "ok" : "warn",
-      detail: hasSystemBatteryScan()
-        ? "Windows 蓝牙与 Xbox 电量读取可用。"
-        : "尚未取得 Windows 电量快照。",
-    });
-    const failed = checks.filter((check) => check.status === "fail").length;
-    const warned = checks.some((check) => check.status === "warn");
-    return {
-      verdict: failed
-        ? {
-            tone: "bad",
-            title: "电量模块存在问题",
-            detail: "请根据下方检查结果处理后再试。",
-          }
-        : warned
-          ? {
-              tone: "warn",
-              title: "基本正常",
-              detail: "当前没有失败项，但还有信息未准备完成。",
-            }
-          : {
-              tone: "good",
-              title: "电量模块工作正常",
-              detail: `已发现 ${devices.length} 个 HID 通道组。`,
-            },
-      checks,
-    };
+  async diagnostics(): Promise<BatteryDiagnosticResult> {
+    return runBatteryDiagnostics(this.hid, this.store, this.logger);
   }
 
   private stopTimer(): void {
@@ -302,7 +213,6 @@ export class BatteryManager {
               : { online: false, lastError: "not connected" };
         this.store.upsertDevice(id, patch);
         this.onUpdate(this.store.getDevice(id)!);
-        this.onDevicesChanged(null);
       },
     );
     if (!card.lastReading && !card.lastError) {
@@ -315,8 +225,8 @@ export class BatteryManager {
   }
 
   private async pollDevice(id: string, card: BatteryDevice, live: BatteryLiveDevice[]): Promise<void> {
-    let result = null;
-    let usedRoute = null;
+    let result: DevicePollResult | null = null;
+    let usedRoute: BatteryDeviceRoute | null = null;
     for (const route of routesOf(card)) {
       if (isSystemBatteryId(route.id)) {
         const system = getSystemBattery(route.id);
@@ -363,7 +273,10 @@ export class BatteryManager {
       this.commitReading(id, result.reading, usedRoute);
       return;
     }
-    const message = result.error?.message ?? "not connected";
+    const message =
+      result.error instanceof Error
+        ? result.error.message
+        : "not connected";
     const expected = /not connected|等待 Windows 扫描/i.test(message) ||
       (TURNED_OFF.test(message) || NOT_ANSWERING.test(message));
     const patch = {
@@ -387,17 +300,22 @@ export class BatteryManager {
     }
     this.store.upsertDevice(id, patch);
     this.onUpdate(this.store.getDevice(id)!);
-    this.onDevicesChanged(null);
   }
 
-  private commitReading(id: string, reading, route: BatteryDeviceRoute | null = null): void {
+  private commitReading(
+    id: string,
+    reading: BatteryReading,
+    route: BatteryDeviceRoute | null = null,
+  ): void {
     const card = this.store.getDevice(id);
     if (!card || card.hidden) return;
     let charging = reading.charging;
     if (charging === null || charging === undefined) {
       const trend = [...(this.trend.get(id) ?? []), reading.capacity].slice(-TREND_LEN);
       this.trend.set(id, trend);
-      charging = trend.length >= 2 && trend.at(-1) > trend[0];
+      charging =
+        trend.length >= 2 &&
+        (trend.at(-1) ?? 0) > (trend[0] ?? 0);
     }
     const now = Date.now();
     const details = batteryReadingDetails(id, card, reading, route);
@@ -424,7 +342,6 @@ export class BatteryManager {
     });
     this.notifier.check(updated);
     this.onUpdate(updated);
-    this.onDevicesChanged(null);
   }
 
   private async getLiveDevices(force: boolean): Promise<BatteryLiveDevice[]> {
@@ -490,10 +407,10 @@ export class BatteryManager {
       for (const card of cards) {
         if (card.id === keep.id) continue;
         this.store.mergeDevices(keep.id, card.id);
-        this.onDevicesChanged(card.id);
+        this.onDevicesChanged();
         changed = true;
       }
     }
-    if (changed) this.onDevicesChanged(null);
+    if (changed) this.onDevicesChanged();
   }
 }

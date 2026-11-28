@@ -1,5 +1,7 @@
-// @ts-nocheck
+import type * as HID from "node-hid";
 import * as session from "./session";
+import type { BatteryHidChannel, BatteryLogicalDevice } from "./catalog";
+import type { BatteryCalibrationFrame } from "../../shared/types";
 
 const CAPTURE_MS = 30000;
 const FEATURE_POLL_MS = 800;
@@ -8,12 +10,20 @@ const READ_SLICE_MS = 100;
 const FEATURE_IDS_TO_TRY = [1, 2, 3, 4, 5, 6, 7, 8];
 const FEATURE_LENGTHS_TO_TRY = [8, 16, 32];
 const VENDOR_USAGE_PAGE_MIN = 0xff00;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function capture(device) {
-  const frames = new Map();
+export async function capture(
+  device: BatteryLogicalDevice,
+): Promise<BatteryCalibrationFrame[]> {
+  const frames = new Map<string, BatteryCalibrationFrame>();
   const deadline = Date.now() + CAPTURE_MS;
-  const record = (channel, reportKind, reportId, bytes) => {
+  const record = (
+    channel: BatteryHidChannel,
+    reportKind: "feature" | "input",
+    reportId: number,
+    bytes: number[],
+  ): void => {
     const array = Array.from(bytes);
     const hex = array.map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
     const key = `${channel.usagePage}:${channel.usage}:${reportKind}:${reportId}:${hex}`;
@@ -36,17 +46,27 @@ export async function capture(device) {
     }
   };
 
-  const readFeature = async (channel, handle, id, length) => {
+  const readFeature = async (
+    channel: BatteryHidChannel,
+    handle: HID.HIDAsync,
+    id: number,
+    length: number,
+  ): Promise<boolean> => {
     try {
-      record(channel, "feature", id, await handle.getFeatureReport(id, length));
+      record(
+        channel,
+        "feature",
+        id,
+        Array.from(await handle.getFeatureReport(id, length)),
+      );
       return true;
     } catch {
       return false;
     }
   };
 
-  const watchChannel = async (channel) => {
-    let handle;
+  const watchChannel = async (channel: BatteryHidChannel): Promise<void> => {
+    let handle: HID.HIDAsync;
     try {
       handle = await session.acquire(channel.path);
     } catch {
@@ -54,7 +74,7 @@ export async function capture(device) {
     }
     const isVendor = channel.usagePage >= VENDOR_USAGE_PAGE_MIN;
     let listening = isVendor;
-    const supported = [];
+    const supported: Array<[number, number]> = [];
     for (const id of FEATURE_IDS_TO_TRY) {
       for (const length of FEATURE_LENGTHS_TO_TRY) {
         if (await readFeature(channel, handle, id, length)) supported.push([id, length]);
@@ -78,7 +98,11 @@ export async function capture(device) {
         continue;
       }
       try {
-        const frame = Array.from(await handle.read(READ_SLICE_MS));
+        const result = await handle.read(READ_SLICE_MS);
+        if (!result) {
+          continue;
+        }
+        const frame = Array.from(result);
         if (frame.length > 0) record(channel, "input", frame[0], frame);
       } catch {
         listening = false;

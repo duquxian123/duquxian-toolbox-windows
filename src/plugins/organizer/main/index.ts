@@ -48,6 +48,10 @@ export default {
       return executePlan(sourceDir, outputDir);
     });
   },
+
+  async stop() {
+    await store?.flush();
+  },
 } satisfies PluginMainModule;
 
 function readDirectories(payload: unknown): {

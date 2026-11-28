@@ -1,5 +1,5 @@
-// @ts-nocheck
 import * as session from "./session";
+import type { BatteryHidChannel } from "./catalog";
 
 const READ_SLICE_MS = 100;
 
@@ -7,12 +7,12 @@ export function pad(bytes: number[], length: number): number[] {
   return bytes.concat(new Array(Math.max(0, length - bytes.length)).fill(0));
 }
 
-export async function exchange(
-  channel,
-  request,
-  accept,
+export async function exchange<T>(
+  channel: BatteryHidChannel,
+  request: number[] | Buffer,
+  accept: (frame: number[]) => T | null | undefined,
   timeoutMs = 1500,
-) {
+): Promise<T> {
   const device = await session.acquire(channel.path);
   await session.readQueued(channel.path, device);
   await session.write(channel.path, device, request);
@@ -26,11 +26,11 @@ export async function exchange(
   throw new Error("timeout waiting for battery response");
 }
 
-export function scale(value, min, max) {
+export function scale(value: number, min: number, max: number): number {
   return Math.round(Math.min(100, Math.max(0, ((value - min) * 100) / (max - min))));
 }
 
-export function fromVoltage(mv, points) {
+export function fromVoltage(mv: number, points: number[][]): number {
   if (mv >= points[0][0]) return points[0][1];
   for (let index = 1; index < points.length; index += 1) {
     const [voltage, percent] = points[index];

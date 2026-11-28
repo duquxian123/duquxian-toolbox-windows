@@ -20,16 +20,7 @@ test("launches the shell and opens core settings", async () => {
     await expect(page.locator(".sidebar-tools .nav-item").first()).toBeVisible();
     await expect(
       page.locator(".sidebar-tools .nav-item span"),
-    ).toHaveText(["Battery Hub", "截图", "媒体整理"]);
-    await page.getByRole("button", { name: "截图", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "开始截图" }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "重复上次选区" }),
-    ).toHaveCount(0);
-    await expect(page.getByText("当前显示器", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("上次选区", { exact: true })).toHaveCount(0);
+    ).toHaveText(["Battery Hub", "媒体整理"]);
 
     const logPath = join(userData, "logs", "toolbox.log");
     await expect
@@ -40,10 +31,10 @@ test("launches the shell and opens core settings", async () => {
           return "";
         }
       })
-      .toContain("全局快捷键注册");
+      .toContain("插件初始化开始");
     const logs = await readFile(logPath, "utf8");
     expect(logs).toContain("应用启动");
-    expect(logs).toContain("插件初始化开始");
+    expect(logs).toContain("插件已就绪");
 
     await page.getByRole("button", { name: "系统设置", exact: true }).click();
     await expect(page.getByRole("heading", { name: "系统设置" })).toBeVisible();

@@ -8,9 +8,8 @@ import {
 } from "./components/PluginErrorBoundary";
 import { Toast, type Notice } from "./components/Toast";
 import { pluginLoadErrors, plugins } from "./plugin/registry";
-import type { PluginRendererModule } from "./plugin/types";
 import { SettingsPage } from "./settings/SettingsPage";
-import { errorMessage } from "./utils";
+import { errorMessage, notifyError } from "./utils";
 
 export function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -45,7 +44,7 @@ export function App() {
       })
       .catch((error) => {
         setStartupError(errorMessage(error));
-        notify(errorMessage(error), "error");
+        notifyError(notify, error);
       })
       .finally(() => active && setLoading(false));
 
@@ -174,18 +173,6 @@ export function App() {
                 settings={settings}
                 onSettingsChanged={setSettings}
                 notify={notify}
-                pluginSections={entries.flatMap((plugin) =>
-                  plugin.state === "ready" &&
-                  plugin.module?.SettingsSection
-                    ? [
-                        {
-                          id: plugin.id,
-                          label: plugin.navTitle,
-                          Section: plugin.module.SettingsSection,
-                        },
-                      ]
-                    : [],
-                )}
               />
             )}
             {!showingSettings && activePlugin?.state === "failed" && (

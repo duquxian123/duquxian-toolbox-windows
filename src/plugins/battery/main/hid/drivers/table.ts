@@ -1,9 +1,26 @@
-// @ts-nocheck
 import { pad, scale, fromVoltage } from "../exchange";
+import type { BatteryHidChannel, BatteryLogicalDevice } from "../catalog";
+import type { BatteryFrame, BatteryParseResult } from "./types";
 
-const OFFLINE = { offline: true };
+interface DeviceStep {
+  request: number[];
+  parse(frame: BatteryFrame, productId?: number): BatteryParseResult;
+}
+
+export interface TableDevice {
+  name: string;
+  kind: "headset" | "mouse";
+  vendorId: number;
+  productIds: number[];
+  channel?: Partial<BatteryHidChannel>;
+  steps: DeviceStep[];
+  wired?: boolean;
+}
+
+const OFFLINE: BatteryParseResult = { offline: true };
 const STATUS_REQUEST = [0x00, 0xb0];
-const clampPercent = (value) => Math.min(100, Math.max(0, value));
+const clampPercent = (value: number): number =>
+  Math.min(100, Math.max(0, value));
 
 const STEELSERIES = 0x1038;
 const NOVA_CHANNEL = { usagePage: 0xffc0, usage: 0x01, interface: 3 };
@@ -12,20 +29,21 @@ const LOGITECH = 0x046d;
 const LOGITECH_CHANNEL = { usagePage: 0xff43, usage: 0x0202 };
 const HP = 0x03f0;
 const KINGSTON = 0x0951;
-const curve = (mv, percent) => mv.map((value, index) => [value, percent[index]]);
+const curve = (mv: number[], percent: number[]): number[][] =>
+  mv.map((value, index) => [value, percent[index]]);
 const G533_CURVE = curve([4200, 3850, 3790, 3750, 3680, 3330], [100, 50, 30, 20, 5, 0]);
 const G535_CURVE = curve([4175, 3817, 3766, 3730, 3664, 3310], [100, 50, 30, 20, 5, 0]);
 const G633_CURVE = curve([4100, 3950, 3850, 3750, 3650, 3500, 3450, 3300], [100, 80, 60, 40, 20, 10, 5, 0]);
 const GPRO_CURVE = curve([4150, 3830, 3780, 3740, 3670, 3320], [100, 50, 30, 20, 5, 0]);
 const CLOUD_FLIGHT_CURVE = curve([3975, 3900, 3800, 3700, 3648, 0], [100, 80, 50, 25, 8, 0]);
 
-function novaWireless(frame) {
+function novaWireless(frame: BatteryFrame): BatteryParseResult {
   if (frame.length < 5) return null;
   if (frame[1] === 0x02) return OFFLINE;
   return { capacity: clampPercent(frame[3]), charging: frame[4] === 0x01 };
 }
 
-function nova7(frame, productId) {
+function nova7(frame: BatteryFrame, productId: number): BatteryParseResult {
   if (frame.length < 4) return null;
   if (frame[3] === 0x00) return OFFLINE;
   const capacity = NOVA_DISCRETE_LEVELS.has(productId)
@@ -34,7 +52,7 @@ function nova7(frame, productId) {
   return { capacity, charging: frame[3] === 0x01 || frame[3] === 0x02 };
 }
 
-function hidppVoltageStep(command, points) {
+function hidppVoltageStep(command: number[], points: number[][]): DeviceStep {
   return {
     request: pad([0x11, 0xff, ...command], 20),
     parse(frame) {
@@ -54,7 +72,10 @@ function hidppVoltageStep(command, points) {
   };
 }
 
-function cloud2Step(command, parse) {
+function cloud2Step(
+  command: number,
+  parse: (frame: BatteryFrame) => BatteryParseResult,
+): DeviceStep {
   return {
     request: pad([0x06, 0xff, 0xbb, command, 0x00], 52),
     parse(frame) {
@@ -70,7 +91,10 @@ function cloud2Step(command, parse) {
   };
 }
 
-function alphaStep(command, parse) {
+function alphaStep(
+  command: number,
+  parse: (frame: BatteryFrame) => BatteryParseResult,
+): DeviceStep {
   return {
     request: pad([0x21, 0xbb, command], 31),
     parse(frame) {
@@ -82,14 +106,14 @@ function alphaStep(command, parse) {
   };
 }
 
-function aeroxBattery(frame) {
+function aeroxBattery(frame: BatteryFrame): BatteryParseResult {
   if (frame.length < 2) return null;
   const level = ((frame[1] & 0x7f) - 1) * 5;
   if (level < 0 || level > 100) return OFFLINE;
   return { capacity: level, charging: !!(frame[1] & 0x80) };
 }
 
-export const DEVICES = [
+export const DEVICES: TableDevice[] = [
   {
     name: "SteelSeries Arctis 1",
     kind: "headset",
@@ -271,7 +295,7 @@ export const DEVICES = [
   },
 ];
 
-export function find(device) {
+export function find(device: BatteryLogicalDevice): TableDevice | null {
   return DEVICES.find(
     (entry) => entry.vendorId === device.vendorId && entry.productIds.includes(device.productId),
   ) ?? null;

@@ -1,6 +1,8 @@
-// @ts-nocheck
 import * as session from "../session";
 import { address } from "../../identity";
+import type { BatteryHidChannel, BatteryLogicalDevice } from "../catalog";
+import type { BatteryReading } from "../../../shared/types";
+import type { BatteryFrame } from "./types";
 
 const SONY = 0x054c;
 const DUALSENSE = new Set([0x0ce6, 0x0df2]);
@@ -9,19 +11,26 @@ const ADAPTER = 0x0ba0;
 const LISTEN_MS = 1500;
 const FULL_REPORT = { id: 0x05, size: 41 };
 const BLUETOOTH_HID = /00001124-0000-1000-8000-00805f9b34fb/i;
-const isBluetooth = (channel) => BLUETOOTH_HID.test(channel.path);
-const channelOf = (device) => device.channels.find(
+type PlayStationReading = BatteryReading | { off: true };
+const isBluetooth = (channel: BatteryHidChannel): boolean =>
+  BLUETOOTH_HID.test(channel.path);
+const channelOf = (
+  device: BatteryLogicalDevice,
+): BatteryHidChannel | undefined => device.channels.find(
   (channel) => channel.usagePage === 0x01 && channel.usage === 0x05,
 );
-const level = (units) => Math.min(100, units * 10 + 5);
+const level = (units: number): number => Math.min(100, units * 10 + 5);
 
-export function matches(device) {
+export function matches(device: BatteryLogicalDevice): boolean {
   return device.vendorId === SONY &&
     (DUALSENSE.has(device.productId) || DUALSHOCK4.has(device.productId)) &&
     !!channelOf(device);
 }
 
-export function parseDualSense(frame, bluetooth) {
+export function parseDualSense(
+  frame: BatteryFrame,
+  bluetooth: boolean,
+): PlayStationReading | null {
   if (frame[0] !== (bluetooth ? 0x31 : 0x01)) return null;
   const status = frame[bluetooth ? 54 : 53];
   const units = status & 0x0f;
@@ -32,7 +41,11 @@ export function parseDualSense(frame, bluetooth) {
   return null;
 }
 
-export function parseDualShock4(frame, bluetooth, adapter = false) {
+export function parseDualShock4(
+  frame: BatteryFrame,
+  bluetooth: boolean,
+  adapter = false,
+): PlayStationReading | null {
   if (frame[0] !== (bluetooth ? 0x11 : 0x01)) return null;
   if (adapter && !bluetooth && (frame[31] & 0x04)) return { off: true };
   const status = frame[bluetooth ? 32 : 30];
@@ -44,7 +57,9 @@ export function parseDualShock4(frame, bluetooth, adapter = false) {
   return null;
 }
 
-export async function readBattery(device) {
+export async function readBattery(
+  device: BatteryLogicalDevice,
+): Promise<BatteryReading> {
   const channel = channelOf(device);
   if (!channel) throw new Error("no command channel");
   const parse = DUALSENSE.has(device.productId) ? parseDualSense : parseDualShock4;
@@ -57,7 +72,7 @@ export async function readBattery(device) {
     const frame = await session.read(channel.path, handle, 100);
     if (frame.length === 0) continue;
     const reading = parse(frame, bluetooth, device.productId === ADAPTER);
-    if (reading?.off) throw new Error("device is off");
+    if (reading && "off" in reading) throw new Error("device is off");
     if (reading) return reading;
     if (bluetooth && frame[0] === 0x01 && !askedForFullReport) {
       askedForFullReport = true;
@@ -67,8 +82,11 @@ export async function readBattery(device) {
   throw new Error("device is off");
 }
 
-export async function identify(device) {
+export async function identify(
+  device: BatteryLogicalDevice,
+): Promise<string | null> {
   const channel = channelOf(device);
+  if (!channel) throw new Error("no command channel");
   const [id, size] = DUALSENSE.has(device.productId) ? [0x09, 20] : [0x12, 16];
   const handle = await session.acquire(channel.path);
   const report = Array.from(await handle.getFeatureReport(id, size));

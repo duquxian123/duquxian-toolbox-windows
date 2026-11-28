@@ -2,7 +2,6 @@ import { net, protocol } from "electron";
 import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertPathWithin } from "./fs-utils";
-import type { MediaRegistry } from "./media-registry";
 
 const mimeTypes: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -29,10 +28,7 @@ export function registerToolboxScheme(): void {
   ]);
 }
 
-export function installToolboxProtocol(options: {
-  rendererRoot: string;
-  media: MediaRegistry;
-}): void {
+export function installToolboxProtocol(options: { rendererRoot: string }): void {
   protocol.handle("toolbox", async (request) => {
     try {
       const url = new URL(request.url);
@@ -44,30 +40,6 @@ export function installToolboxProtocol(options: {
           options.rendererRoot,
           join(options.rendererRoot, relativePath),
         );
-      } else if (url.hostname === "media") {
-        const pathname = decodeURIComponent(url.pathname).replace(/^\/+/, "");
-        const [source, id, filename, ...rest] = pathname.split("/");
-        if (!source || !id || !filename || rest.length > 0) {
-          return new Response("Bad Request", { status: 400 });
-        }
-        const record = options.media.getRecord(source, id, filename);
-        if (record) {
-          return new Response(record.data, {
-            status: 200,
-            headers: {
-              "Content-Type": record.contentType,
-              "Cache-Control": "no-store",
-              "X-Content-Type-Options": "nosniff",
-              "Access-Control-Allow-Origin": "*",
-              "Cross-Origin-Resource-Policy": "cross-origin",
-            },
-          });
-        }
-        const root = options.media.get(source);
-        if (!root) {
-          return new Response("Not Found", { status: 404 });
-        }
-        filePath = assertPathWithin(root, join(root, id, filename));
       } else {
         return new Response("Not Found", { status: 404 });
       }

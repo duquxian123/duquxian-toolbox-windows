@@ -4,7 +4,6 @@ import { Icon } from "./Icon";
 interface BoundaryProps {
   pluginId: string;
   children: ReactNode;
-  compact?: boolean;
 }
 
 interface BoundaryState {
@@ -16,15 +15,13 @@ export function PluginErrorCard({
   pluginId,
   message,
   onRetry,
-  compact = false,
 }: {
   pluginId: string;
   message: string;
   onRetry: () => void;
-  compact?: boolean;
 }) {
   return (
-    <div className={`plugin-error-card ${compact ? "compact" : ""}`}>
+    <div className="plugin-error-card">
       <span className="plugin-error-icon">
         <Icon name="spark" size={18} />
       </span>
@@ -81,7 +78,6 @@ export class PluginErrorBoundary extends Component<
         <PluginErrorCard
           pluginId={this.props.pluginId}
           message={this.state.error}
-          compact={this.props.compact}
           onRetry={() =>
             this.setState((current) => ({
               error: null,

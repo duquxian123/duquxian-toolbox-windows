@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("structured logger", () => {
-  it("writes scoped JSON lines and safe error details", () => {
+  it("writes scoped JSON lines and safe error details", async () => {
     const logger = createLogger(join(temporaryRoot(), "logs"), {
       mirrorToConsole: false,
     }).child("hotkey");
@@ -35,6 +35,7 @@ describe("structured logger", () => {
     logger.error("注册异常", {
       error: new Error("occupied"),
     });
+    await logger.flush();
 
     const lines = readFileSync(logger.filePath, "utf8").trim().split("\n");
     expect(lines).toHaveLength(2);
@@ -48,7 +49,7 @@ describe("structured logger", () => {
     expect(JSON.parse(lines[1]).data).toContain("stack");
   });
 
-  it("rotates old files and preserves only the configured history", () => {
+  it("rotates old files and preserves only the configured history", async () => {
     const logger = createLogger(join(temporaryRoot(), "logs"), {
       maxBytes: 120,
       maxFiles: 2,
@@ -60,6 +61,7 @@ describe("structured logger", () => {
     logger.info("two", padding);
     logger.info("three", padding);
     logger.info("four", padding);
+    await logger.flush();
 
     expect(existsSync(logger.filePath)).toBe(true);
     expect(existsSync(`${logger.filePath}.1`)).toBe(true);
@@ -67,7 +69,7 @@ describe("structured logger", () => {
     expect(existsSync(`${logger.filePath}.3`)).toBe(false);
   });
 
-  it("contains data serialization failures and write failures", () => {
+  it("contains data serialization failures and write failures", async () => {
     const root = temporaryRoot();
     const logDirectory = join(root, "logs");
     const logger = createLogger(logDirectory, { mirrorToConsole: false });
@@ -75,6 +77,7 @@ describe("structured logger", () => {
     circular.self = circular;
 
     expect(() => logger.info("circular", circular)).not.toThrow();
+    await logger.flush();
     expect(readFileSync(logger.filePath, "utf8")).toContain("[Circular]");
 
     rmSync(logDirectory, { recursive: true, force: true });
@@ -83,6 +86,7 @@ describe("structured logger", () => {
 
     expect(() => logger.warn("first failure")).not.toThrow();
     expect(() => logger.warn("second failure")).not.toThrow();
+    await logger.flush();
     expect(consoleError).toHaveBeenCalledTimes(1);
   });
 

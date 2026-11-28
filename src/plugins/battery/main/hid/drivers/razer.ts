@@ -1,6 +1,8 @@
-// @ts-nocheck
 import * as session from "../session";
-import DEVICES from "./razer-devices";
+import DEVICES, { type RazerDevice } from "./razer-devices";
+import type { BatteryHidChannel, BatteryLogicalDevice } from "../catalog";
+import type { BatteryReading } from "../../../shared/types";
+import type { BatteryFrame } from "./types";
 
 const RAZER = 0x1532;
 const REPORT_SIZE = 90;
@@ -14,16 +16,21 @@ const STATUS_TIMEOUT = 0x04;
 const NO_DEVICE = /is (off|not answering)$/;
 const ANSWER_ATTEMPTS = 8;
 const ANSWER_WAIT_MS = 40;
-const working = new Map();
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const entry = (productId) => DEVICES.find(([product]) => product === productId) ?? null;
+const working = new Map<string, string>();
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+const entry = (productId: number): RazerDevice | null =>
+  DEVICES.find(([product]) => product === productId) ?? null;
 
-export function matches(device) {
+export function matches(device: BatteryLogicalDevice): boolean {
   return device.vendorId === RAZER && !!entry(device.productId);
 }
 
-export function buildRequest(transactionId, commandId) {
-  const report = new Array(REPORT_SIZE).fill(0);
+export function buildRequest(
+  transactionId: number,
+  commandId: number,
+): BatteryFrame {
+  const report = new Array<number>(REPORT_SIZE).fill(0);
   report[1] = transactionId;
   report[5] = 0x02;
   report[6] = CLASS_MISC;
@@ -32,13 +39,21 @@ export function buildRequest(transactionId, commandId) {
   return report;
 }
 
-export function parseReply(report, commandId) {
+export function parseReply(
+  report: BatteryFrame,
+  commandId: number,
+): BatteryFrame | null {
   if (report.length < REPORT_SIZE) return null;
   if (report[0] !== STATUS_OK || report[6] !== CLASS_MISC || report[7] !== commandId) return null;
   return report.slice(8, 88);
 }
 
-async function ask(path, device, transactionId, commandId) {
+async function ask(
+  path: string,
+  device: Awaited<ReturnType<typeof session.acquire>>,
+  transactionId: number,
+  commandId: number,
+): Promise<BatteryFrame> {
   await session.sendFeatureReport(
     path,
     device,
@@ -61,7 +76,10 @@ async function ask(path, device, transactionId, commandId) {
   throw new Error("timeout waiting for battery response");
 }
 
-async function readFrom(channel, transactionId) {
+async function readFrom(
+  channel: BatteryHidChannel,
+  transactionId: number,
+): Promise<BatteryReading> {
   const device = await session.acquire(channel.path);
   const level = await ask(channel.path, device, transactionId, CMD_BATTERY);
   if (level[1] === 0) throw new Error("device is off");
@@ -70,7 +88,9 @@ async function readFrom(channel, transactionId) {
   return { capacity: Math.round((level[1] * 100) / 255), charging };
 }
 
-export async function readBattery(device) {
+export async function readBattery(
+  device: BatteryLogicalDevice,
+): Promise<BatteryReading> {
   const found = entry(device.productId);
   if (!found) throw new Error("unsupported device");
   const known = device.channels.find((channel) => channel.path === working.get(device.id));
@@ -84,8 +104,8 @@ export async function readBattery(device) {
       working.set(device.id, channel.path);
       return reading;
     } catch (error) {
-      lastError = error;
-      if (NO_DEVICE.test(error.message)) break;
+      lastError = error instanceof Error ? error : new Error(String(error));
+      if (NO_DEVICE.test(lastError.message)) break;
     }
   }
   working.delete(device.id);

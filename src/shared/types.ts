@@ -24,22 +24,9 @@ export interface AppLogSnapshot {
   updatedAt: number | null;
 }
 
-export interface Point {
-  x: number;
-  y: number;
-}
-
-export interface Rectangle {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 export interface CoreToolboxApi {
   getBootstrap(): Promise<AppBootstrap>;
   updateSettings(patch: Partial<CoreSettings>): Promise<CoreSettings>;
-  showMainWindow(section?: string): Promise<void>;
   quit(): Promise<void>;
   getLogs(): Promise<AppLogSnapshot>;
   reportLog(level: LogLevel, message: string, data?: unknown): Promise<void>;

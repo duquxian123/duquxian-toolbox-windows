@@ -1,10 +1,8 @@
-import { BrowserWindow, type WebContents } from "electron";
+import { BrowserWindow } from "electron";
 import { join } from "node:path";
-import type { PluginWindowSpec } from "./plugin/types";
 
 export class WindowManager {
   mainWindow: BrowserWindow | null = null;
-  private readonly roles = new WeakMap<WebContents, string>();
   private quitting = false;
 
   constructor(
@@ -28,7 +26,6 @@ export class WindowManager {
       autoHideMenuBar: true,
       webPreferences: this.webPreferences(),
     });
-    this.roles.set(window.webContents, "main");
     this.mainWindow = window;
     this.hardenWindow(window);
     window.once("ready-to-show", () => {
@@ -58,67 +55,8 @@ export class WindowManager {
     }
   }
 
-  hideMain(): void {
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.hide();
-    }
-  }
-
-  async create(spec: PluginWindowSpec): Promise<BrowserWindow> {
-    const {
-      role,
-      view,
-      params = {},
-      bounds,
-      show = false,
-      options = {},
-      onClosed,
-    } = spec;
-    const window = new BrowserWindow({
-      width: bounds?.width ?? 800,
-      height: bounds?.height ?? 600,
-      ...(bounds
-        ? {
-            x: Math.round(bounds.x),
-            y: Math.round(bounds.y),
-            enableLargerThanScreen: true,
-          }
-        : {}),
-      show: false,
-      autoHideMenuBar: true,
-      ...options,
-      webPreferences: {
-        ...this.webPreferences(),
-        ...(options.webPreferences ?? {}),
-      },
-    });
-    this.roles.set(window.webContents, role);
-    this.hardenWindow(window);
-    if (onClosed) {
-      window.on("closed", onClosed);
-    }
-    await this.loadRoute(window, {
-      ...params,
-      ...(view ? { view } : {}),
-    });
-    if (show && !window.isDestroyed()) {
-      window.show();
-    }
-    return window;
-  }
-
-  close(window: BrowserWindow): void {
-    if (!window.isDestroyed()) {
-      window.close();
-    }
-  }
-
   prepareToQuit(): void {
     this.quitting = true;
-  }
-
-  roleFor(contents: WebContents): string | null {
-    return this.roles.get(contents) ?? null;
   }
 
   private webPreferences(): Electron.WebPreferences {
@@ -141,17 +79,11 @@ export class WindowManager {
     });
   }
 
-  private async loadRoute(
-    window: BrowserWindow,
-    query: Record<string, string> = {},
-  ): Promise<void> {
-    const params = new URLSearchParams(query);
+  private async loadRoute(window: BrowserWindow): Promise<void> {
     if (process.env.ELECTRON_RENDERER_URL) {
-      const url = new URL(process.env.ELECTRON_RENDERER_URL);
-      params.forEach((value, key) => url.searchParams.set(key, value));
-      await window.loadURL(url.toString());
+      await window.loadURL(process.env.ELECTRON_RENDERER_URL);
       return;
     }
-    await window.loadURL(`toolbox://app/index.html?${params.toString()}`);
+    await window.loadURL("toolbox://app/index.html");
   }
 }

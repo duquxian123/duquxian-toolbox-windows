@@ -245,5 +245,6 @@ export default {
   async stop() {
     ctx.log.info("Battery Hub 正在停止");
     await manager?.stop();
+    await store?.flush();
   },
 } satisfies PluginMainModule;

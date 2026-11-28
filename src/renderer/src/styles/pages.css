@@ -199,11 +199,6 @@
   max-width: 760px;
 }
 
-.plugin-error-card.compact {
-  margin-bottom: 8px;
-  padding: 12px;
-}
-
 .plugin-error-card > div {
   min-width: 0;
   flex: 1;

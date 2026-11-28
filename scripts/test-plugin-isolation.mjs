@@ -29,7 +29,6 @@ const skippedRoots = new Set([
 ]);
 
 const scenarios = [
-  { name: "without capture", removePlugin: "capture" },
   { name: "without organizer", removePlugin: "organizer" },
   { name: "without battery", removePlugin: "battery" },
   {

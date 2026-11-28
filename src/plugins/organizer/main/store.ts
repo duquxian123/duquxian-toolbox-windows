@@ -2,7 +2,8 @@ import { app } from "electron";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { OrganizerState } from "../shared/types";
-import { atomicJsonWrite, readJson } from "../../../main/fs-utils";
+import { readJson } from "../../../main/fs-utils";
+import { JsonWriteQueue } from "../../../main/json-write-queue";
 
 interface OrganizerStoreData extends OrganizerState {
   version: 1;
@@ -11,10 +12,13 @@ interface OrganizerStoreData extends OrganizerState {
 export class OrganizerStore {
   readonly filePath: string;
   private state: OrganizerState = { lastSourceDir: null, lastOutputDir: null };
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly writes: JsonWriteQueue;
 
   private constructor(rootDir: string) {
     this.filePath = join(rootDir, "state.json");
+    this.writes = new JsonWriteQueue(this.filePath, (error) => {
+      console.error("媒体整理设置保存失败", error);
+    });
   }
 
   static async create(rootDir: string): Promise<OrganizerStore> {
@@ -37,7 +41,7 @@ export class OrganizerStore {
             : null,
       };
       if (migrated) {
-        await atomicJsonWrite(store.filePath, {
+        await store.writes.enqueue({
           version: 1,
           ...store.state,
         });
@@ -53,13 +57,11 @@ export class OrganizerStore {
 
   update(patch: Partial<OrganizerState>): OrganizerState {
     this.state = { ...this.state, ...patch };
-    this.writeChain = this.writeChain
-      .then(() =>
-        atomicJsonWrite(this.filePath, { version: 1, ...this.state }),
-      )
-      .catch((error) => {
-        console.error("媒体整理设置保存失败", error);
-      });
+    void this.writes.enqueue({ version: 1, ...this.state });
     return this.getState();
+  }
+
+  async flush(): Promise<void> {
+    await this.writes.flush();
   }
 }

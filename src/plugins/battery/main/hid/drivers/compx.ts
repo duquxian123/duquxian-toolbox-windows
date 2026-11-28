@@ -1,7 +1,9 @@
-// @ts-nocheck
 import { execFile } from "node:child_process";
 import * as session from "../session";
 import { batteryResourcePath } from "../../paths";
+import type { BatteryHidChannel, BatteryLogicalDevice } from "../catalog";
+import type { BatteryReading } from "../../../shared/types";
+import type { BatteryFrame } from "./types";
 
 const VENDOR = 0x3554;
 const PRODUCT = 0xfa09;
@@ -13,8 +15,8 @@ const REPOKE_MS = 500;
 const READ_SLICE_MS = 100;
 const SCRIPT_TIMEOUT_MS = 6000;
 
-export function frame(command, argument) {
-  const report = new Array(LENGTH).fill(0);
+export function frame(command: number, argument: number): BatteryFrame {
+  const report = new Array<number>(LENGTH).fill(0);
   report[0] = 0x13;
   report[1] = command;
   report[2] = argument;
@@ -24,21 +26,25 @@ export function frame(command, argument) {
 
 const SESSION = frame(0x05, 0x01);
 const REQUESTS = [SESSION, frame(0x4a, 0x01), frame(0x4a, 0x00)];
-const channelOf = (device) => device.channels.find(
+const channelOf = (
+  device: BatteryLogicalDevice,
+): BatteryHidChannel | undefined => device.channels.find(
   (channel) => channel.usagePage === USAGE_PAGE &&
     (channel.usage === undefined || channel.usage === 2),
 );
 
-export function matches(device) {
+export function matches(device: BatteryLogicalDevice): boolean {
   return device.vendorId === VENDOR && device.productId === PRODUCT && !!channelOf(device);
 }
 
-export function parseFrame(report) {
+export function parseFrame(
+  report: BatteryFrame,
+): BatteryReading | { ack: true } | null {
   if (report.length < LENGTH || report[0] !== 0x13) return null;
   let sum = 0;
   for (let index = 0; index < LENGTH - 1; index += 1) sum += report[index];
   if ((sum & 0xff) !== report[LENGTH - 1]) return null;
-  let level = null;
+  let level: number | null = null;
   let flags = 0;
   if ((report[1] & 0x7f) === 0x4a && report[2] === 0x01 && report[3] === 0 && report[4] === 2) {
     [level, flags] = [report[5], report[6]];
@@ -51,11 +57,11 @@ export function parseFrame(report) {
   return { capacity: level, charging: !!(flags & 0x10) };
 }
 
-function sendControl(channelPath) {
+function sendControl(channelPath: string): Promise<void> {
   const reports = REQUESTS.map(
     (request) => request.map((byte) => byte.toString(16).padStart(2, "0")).join(""),
   );
-  return new Promise((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     execFile(
       "powershell.exe",
       [
@@ -74,14 +80,19 @@ function sendControl(channelPath) {
   });
 }
 
-export async function readBattery(device) {
+export async function readBattery(
+  device: BatteryLogicalDevice,
+): Promise<BatteryReading> {
   const channel = channelOf(device);
   if (!channel) throw new Error("no command channel");
   const handle = await session.acquire(channel.path);
   await session.readQueued(channel.path, handle);
   let answered = false;
-  let writeError = null;
-  const listen = async (more, poke) => {
+  let writeError: Error | null = null;
+  const listen = async (
+    more: () => boolean,
+    poke: boolean,
+  ): Promise<BatteryReading | null> => {
     let nextPoke = 0;
     while (more()) {
       if (poke && Date.now() >= nextPoke) {
@@ -89,13 +100,13 @@ export async function readBattery(device) {
           try {
             await session.write(channel.path, handle, request);
           } catch (error) {
-            writeError = error;
+            writeError = error instanceof Error ? error : new Error(String(error));
           }
         }
         nextPoke = Date.now() + REPOKE_MS;
       }
       const parsed = parseFrame(await session.read(channel.path, handle, READ_SLICE_MS));
-      if (parsed?.ack) answered = true;
+      if (parsed && "ack" in parsed) answered = true;
       else if (parsed) return parsed;
     }
     return null;
@@ -104,11 +115,13 @@ export async function readBattery(device) {
   const plainUntil = Date.now() + PLAIN_MS;
   const plain = await listen(() => Date.now() < plainUntil, true);
   if (plain) return plain;
-  let controlError = null;
-  let sentAt = null;
+  let controlError: Error | null = null;
+  let sentAt: number | null = null;
   const giveUpAt = Date.now() + SCRIPT_TIMEOUT_MS + CONTROL_MS;
   const sent = sendControl(channel.path)
-    .catch((error) => { controlError = error; })
+    .catch((error: unknown) => {
+      controlError = error instanceof Error ? error : new Error(String(error));
+    })
     .then(() => { sentAt = Date.now(); });
   const control = await listen(
     () => Date.now() < giveUpAt && (sentAt === null || Date.now() < sentAt + CONTROL_MS),

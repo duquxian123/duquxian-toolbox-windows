@@ -1,12 +1,15 @@
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
-  renameSync,
-  rmSync,
   statSync,
 } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import {
+  appendFile,
+  readFile,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { join } from "node:path";
 import type { AppLogSnapshot } from "../shared/types";
 
@@ -18,6 +21,7 @@ export interface Logger {
   info(message: string, data?: unknown): void;
   warn(message: string, data?: unknown): void;
   error(message: string, data?: unknown): void;
+  flush(): Promise<void>;
 }
 
 export interface LoggerOptions {
@@ -38,6 +42,7 @@ class LogSink {
   private readonly mirrorToConsole: boolean;
   private currentBytes = 0;
   private writeFailureReported = false;
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(
     logDirectory: string,
@@ -69,33 +74,38 @@ class LogSink {
     };
     const line = `${JSON.stringify(record)}\n`;
 
-    try {
-      if (
-        this.currentBytes > 0 &&
-        this.currentBytes + Buffer.byteLength(line) > this.maxBytes
-      ) {
-        this.rotate();
-      }
-      appendFileSync(this.filePath, line, "utf8");
-      this.currentBytes += Buffer.byteLength(line);
-    } catch (error) {
-      this.reportFailure(error);
-    }
+    const lineBytes = Buffer.byteLength(line);
+    this.writeChain = this.writeChain
+      .then(async () => {
+        if (
+          this.currentBytes > 0 &&
+          this.currentBytes + lineBytes > this.maxBytes
+        ) {
+          await this.rotate();
+        }
+        await appendFile(this.filePath, line, "utf8");
+        this.currentBytes += lineBytes;
+      })
+      .catch((error) => this.reportFailure(error));
 
     if (this.mirrorToConsole) {
       console[level](`[${scope}] ${message}`, data ?? "");
     }
   }
 
-  private rotate(): void {
+  async flush(): Promise<void> {
+    await this.writeChain;
+  }
+
+  private async rotate(): Promise<void> {
     if (this.maxFiles === 0) {
-      rmSync(this.filePath, { force: true });
+      await rm(this.filePath, { force: true });
       this.currentBytes = 0;
       return;
     }
 
     const oldest = `${this.filePath}.${this.maxFiles}`;
-    rmSync(oldest, { force: true });
+    await rm(oldest, { force: true });
     for (let index = this.maxFiles; index >= 1; index -= 1) {
       const source =
         index === 1 ? this.filePath : `${this.filePath}.${index - 1}`;
@@ -104,9 +114,9 @@ class LogSink {
         continue;
       }
       if (existsSync(destination)) {
-        rmSync(destination, { force: true });
+        await rm(destination, { force: true });
       }
-      renameSync(source, destination);
+      await rename(source, destination);
     }
     this.currentBytes = 0;
   }
@@ -144,6 +154,10 @@ export class ScopedLogger implements Logger {
 
   error(message: string, data?: unknown): void {
     this.sink.write("error", this.scope, message, data);
+  }
+
+  flush(): Promise<void> {
+    return this.sink.flush();
   }
 }
 

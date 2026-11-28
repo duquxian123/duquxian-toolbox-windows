@@ -1,5 +1,6 @@
-// @ts-nocheck
-export default [
+export type RazerDevice = [productId: number, transactionId: number, name: string];
+
+const devices: RazerDevice[] = [
   [0x001f, 0xff, "naga epic"],
   [0x0024, 0xff, "mamba 2012 wired"],
   [0x0025, 0xff, "mamba 2012 wireless"],
@@ -82,3 +83,5 @@ export default [
   [0x02d5, 0x9f, "blackwidow v4 tenkeyless hyperspeed wireless"],
   [0x02d7, 0x1f, "blackwidow v4 tenkeyless hyperspeed wired"],
 ];
+
+export default devices;

@@ -5,8 +5,8 @@ import type {
   OrganizerPlan,
 } from "../shared/types";
 import { Icon } from "./icons";
-import type { NoticeType } from "../../../renderer/src/plugin/types";
-import { errorMessage } from "../../../renderer/src/utils";
+import type { Notify } from "../../../renderer/src/plugin/types";
+import { notifyError } from "../../../renderer/src/utils";
 import { organizerApi } from "./api";
 
 type Phase = "idle" | "scanning" | "preview" | "executing" | "done";
@@ -14,7 +14,7 @@ type Phase = "idle" | "scanning" | "preview" | "executing" | "done";
 export function OrganizerPage({
   notify,
 }: {
-  notify: (message: string, type?: NoticeType) => void;
+  notify: Notify;
 }) {
   const [sourceDir, setSourceDir] = useState("");
   const [outputDir, setOutputDir] = useState("");
@@ -55,7 +55,7 @@ export function OrganizerPage({
         setResult(null);
         setPhase("idle");
       } catch (error) {
-        notify(errorMessage(error), "error");
+        notifyError(notify, error);
       }
     },
     [notify],
@@ -73,7 +73,7 @@ export function OrganizerPage({
       }
     } catch (error) {
       setPhase("idle");
-      notify(errorMessage(error), "error");
+      notifyError(notify, error);
     }
   }, [sourceDir, outputDir, notify]);
 
@@ -97,7 +97,7 @@ export function OrganizerPage({
       }
     } catch (error) {
       setPhase("preview");
-      notify(errorMessage(error), "error");
+      notifyError(notify, error);
     }
   }, [sourceDir, outputDir, notify]);
 

@@ -1,4 +1,3 @@
-import type { ComponentType } from "react";
 import type { PluginRendererModule } from "./types";
 
 function pluginIdFromPath(path: string): string {
@@ -12,10 +11,6 @@ const loaders = import.meta.glob<{ default: PluginRendererModule }>(
 
 export const plugins: PluginRendererModule[] = [];
 export const pluginLoadErrors = new Map<string, string>();
-export const pluginViews: Record<
-  string,
-  ComponentType<{ params: URLSearchParams }>
-> = {};
 
 let loading: Promise<void> | null = null;
 
@@ -23,15 +18,13 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function loadPluginModules(pluginId?: string): Promise<void> {
+export function loadPluginModules(): Promise<void> {
   if (loading) {
     return loading;
   }
   loading = (async () => {
     const results = await Promise.all(
-      Object.entries(loaders)
-        .filter(([path]) => !pluginId || pluginIdFromPath(path) === pluginId)
-        .map(async ([path, load]) => {
+      Object.entries(loaders).map(async ([path, load]) => {
           const id = pluginIdFromPath(path);
           try {
             const loaded = await load();
@@ -52,9 +45,6 @@ export function loadPluginModules(pluginId?: string): Promise<void> {
         continue;
       }
       plugins.push(module);
-      for (const [view, Component] of Object.entries(module.views ?? {})) {
-        pluginViews[`${module.id}:${view}`] = Component;
-      }
     }
     plugins.sort((a, b) => a.id.localeCompare(b.id));
   })();

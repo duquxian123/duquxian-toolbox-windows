@@ -2,27 +2,22 @@ import { app, dialog } from "electron";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { CoreSettings, LogLevel } from "../shared/types";
+import type { PluginMeta } from "../shared/plugin";
 import { errorMessage } from "./fs-utils";
-import { HotkeyService } from "./hotkey-service";
 import { IpcBus } from "./ipc-bus";
 import {
   createLogger,
   readLogSnapshot,
   type Logger,
 } from "./logger";
-import { MediaRegistry } from "./media-registry";
 import { removeOrphanPluginData } from "./plugin/cleanup";
 import {
   pluginChannel,
-  pluginRole,
-  pluginView,
 } from "./plugin/namespace";
-import { PluginHotkeyScope } from "./plugin/hotkey-scope";
 import { PluginRegistry } from "./plugin/registry";
 import type {
   PluginContext,
   PluginContextHandle,
-  PluginMediaSource,
 } from "./plugin/types";
 import { installToolboxProtocol, registerToolboxScheme } from "./protocol";
 import { SettingsService } from "./settings-service";
@@ -44,10 +39,11 @@ let settings: SettingsService;
 let windows: WindowManager;
 let ipcBus: IpcBus;
 let tray: TrayService;
-let hotkeys: HotkeyService;
 let registry: PluginRegistry;
 let logger: Logger | null = null;
 let quitting = false;
+let shutdownPromise: Promise<void> | null = null;
+let shutdownComplete = false;
 
 app.on("second-instance", () => {
   logger?.info("检测到第二实例，显示主窗口");
@@ -63,11 +59,25 @@ app.on("activate", () => {
   void windows?.showMain();
 });
 
-app.on("before-quit", () => {
-  logger?.info("应用准备退出");
+app.on("before-quit", (event) => {
+  if (shutdownComplete) {
+    return;
+  }
+  event.preventDefault();
+  if (shutdownPromise) {
+    return;
+  }
   quitting = true;
   windows?.prepareToQuit();
-  void registry?.stopAll();
+  shutdownPromise = (async () => {
+    try {
+      await registry?.stopAll();
+    } finally {
+      await logger?.flush();
+      shutdownComplete = true;
+      app.quit();
+    }
+  })();
 });
 
 app.whenReady().then(initialize).catch((error) => {
@@ -94,13 +104,9 @@ async function initialize(): Promise<void> {
   settings = await SettingsService.create(appLogger.child("settings"));
   windows = new WindowManager();
   ipcBus = new IpcBus(windows);
-  hotkeys = new HotkeyService(appLogger.child("hotkey"));
   tray = new TrayService(windows, quit, appLogger.child("tray"));
-  const media = new MediaRegistry();
-
   installToolboxProtocol({
     rendererRoot: join(__dirname, "../renderer"),
-    media,
   });
 
   registry = new PluginRegistry(
@@ -110,8 +116,6 @@ async function initialize(): Promise<void> {
         ipcBus,
         windows,
         tray,
-        hotkeys,
-        media,
         logger: appLogger,
       }),
     appLogger.child("plugins"),
@@ -134,21 +138,18 @@ async function initialize(): Promise<void> {
 }
 
 function createPluginContext(
-  meta: PluginContext["meta"],
+  meta: PluginMeta,
   services: {
     userDataPath: string;
     ipcBus: IpcBus;
     windows: WindowManager;
     tray: TrayService;
-    hotkeys: HotkeyService;
-    media: MediaRegistry;
     logger: Logger;
   },
 ): PluginContextHandle {
   const userDataDir = join(services.userDataPath, "plugins", meta.id);
   mkdirSync(userDataDir, { recursive: true });
   const disposers: Array<() => void> = [];
-  const hotkeyScope = new PluginHotkeyScope(services.hotkeys);
   let disposed = false;
 
   const addDisposer = (dispose: () => void): void => {
@@ -160,15 +161,11 @@ function createPluginContext(
   };
 
   const context: PluginContext = {
-    id: meta.id,
-    meta,
     userDataDir,
     ipc: {
-      handle: (channel, handler, options) => {
+      handle: (channel, handler) => {
         const namespacedChannel = pluginChannel(meta.id, channel);
-        services.ipcBus.handle(namespacedChannel, handler, {
-          roles: options?.roles?.map((role) => pluginRole(meta.id, role)),
-        });
+        services.ipcBus.handle(namespacedChannel, handler);
         addDisposer(() => services.ipcBus.remove(namespacedChannel));
       },
       send: (channel, payload) =>
@@ -177,20 +174,6 @@ function createPluginContext(
     windows: {
       getMain: () => services.windows.mainWindow,
       showMain: (section) => services.windows.showMain(section),
-      hideMain: () => services.windows.hideMain(),
-      create: (spec) =>
-        services.windows.create({
-          ...spec,
-          role: pluginRole(meta.id, spec.role),
-          view: spec.view ? pluginView(meta.id, spec.view) : undefined,
-        }),
-      close: (window) => services.windows.close(window),
-      send: (window, channel, payload) => {
-        if (window.isDestroyed()) {
-          return;
-        }
-        window.webContents.send(pluginChannel(meta.id, channel), payload);
-      },
     },
     tray: {
       contribute: (provider) => {
@@ -199,24 +182,6 @@ function createPluginContext(
         return remove;
       },
       refresh: () => services.tray.refresh(),
-    },
-    hotkeys: {
-      register: (accelerator, handler) =>
-        hotkeyScope.register(accelerator, handler),
-      probe: (accelerator) => services.hotkeys.probe(accelerator),
-      suggest: (accelerator, exclude, limit) =>
-        services.hotkeys.suggest(accelerator, exclude, limit),
-      unregister: (accelerator) => hotkeyScope.unregister(accelerator),
-    },
-    media: {
-      registerSource: (name, root): PluginMediaSource => {
-        const source = services.media.registerSource(meta.id, name, root);
-        addDisposer(source.dispose);
-        return source;
-      },
-    },
-    settings: {
-      getCore: () => settings.get(),
     },
     log: services.logger.child(meta.id),
   };
@@ -235,7 +200,6 @@ function createPluginContext(
           console.error(`插件 ${meta.id} 清理失败`, error);
         }
       }
-      hotkeyScope.dispose();
     },
   };
 }
@@ -249,12 +213,11 @@ function registerCoreIpc(): void {
       }
       return readLogSnapshot(logger.filePath);
     },
-    { roles: ["main"] },
   );
 
   ipcBus.handle(
     "toolbox:report-log",
-    (payload, event) => {
+    (payload, _event) => {
       if (!payload || typeof payload !== "object") {
         throw new Error("日志参数无效");
       }
@@ -290,13 +253,11 @@ function registerCoreIpc(): void {
       }
 
       const details = {
-        rendererRole: windows.roleFor(event.sender),
         ...(data === undefined ? {} : { data }),
       };
       const rendererLog = logger?.child("renderer");
       writeLog(rendererLog, level, message, details);
     },
-    { roles: ["*"] },
   );
 
   ipcBus.handle(
@@ -307,7 +268,6 @@ function registerCoreIpc(): void {
       version: app.getVersion(),
       plugins: registry.statuses(),
     }),
-    { roles: ["main"] },
   );
 
   ipcBus.handle(
@@ -324,16 +284,6 @@ function registerCoreIpc(): void {
       }
       return updated;
     },
-    { roles: ["main"] },
-  );
-
-  ipcBus.handle(
-    "app:show-main",
-    async (payload) => {
-      const section = typeof payload === "string" ? payload : undefined;
-      await windows.showMain(section);
-    },
-    { roles: ["*"] },
   );
 
   ipcBus.handle(
@@ -341,7 +291,6 @@ function registerCoreIpc(): void {
     () => {
       quit();
     },
-    { roles: ["*"] },
   );
 }
 
@@ -364,13 +313,10 @@ function applyLoginItem(openAtLogin: boolean): void {
 }
 
 app.on("will-quit", () => {
-  logger?.info("应用即将退出");
   if (!quitting) {
     return;
   }
-  hotkeys?.unregisterAll();
   tray?.dispose();
-  void registry?.stopAll();
 });
 
 function writeLog(

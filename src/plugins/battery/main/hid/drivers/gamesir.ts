@@ -1,5 +1,7 @@
-// @ts-nocheck
 import * as session from "../session";
+import type { BatteryHidChannel, BatteryLogicalDevice } from "../catalog";
+import type { BatteryReading } from "../../../shared/types";
+import type { BatteryFrame } from "./types";
 
 const GAMESIR = 0x3537;
 const NOVA_2_LITE = 0x1098;
@@ -12,13 +14,13 @@ export const QUERY_REPORT = Buffer.alloc(65, 0);
 QUERY_REPORT[1] = 0x01;
 QUERY_REPORT[2] = 0x01;
 
-export function matches(device) {
+export function matches(device: BatteryLogicalDevice): boolean {
   return device.vendorId === GAMESIR &&
     device.productId === NOVA_2_LITE &&
     !!channelOf(device);
 }
 
-export function parseFrame(frame) {
+export function parseFrame(frame: BatteryFrame): BatteryReading | null {
   if (
     frame.length < 19 ||
     frame[0] !== 0x01 ||
@@ -36,13 +38,17 @@ export function parseFrame(frame) {
   return { capacity: raw, charging: false, voltageMv: null };
 }
 
-function channelOf(device) {
+function channelOf(
+  device: BatteryLogicalDevice,
+): BatteryHidChannel | undefined {
   return device.channels.find(
     (channel) => channel.usagePage === USAGE_PAGE && channel.usage === USAGE,
   );
 }
 
-export async function readBattery(device) {
+export async function readBattery(
+  device: BatteryLogicalDevice,
+): Promise<BatteryReading> {
   const channel = channelOf(device);
   if (!channel) throw new Error("GameSir vendor channel is not available");
 
