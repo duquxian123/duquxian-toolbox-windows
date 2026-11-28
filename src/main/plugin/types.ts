@@ -40,6 +40,7 @@ export interface PluginWindows {
   hideMain(): void;
   create(spec: PluginWindowSpec): Promise<BrowserWindow>;
   close(window: BrowserWindow): void;
+  send(window: BrowserWindow, channel: string, payload?: unknown): void;
 }
 
 export interface PluginContext {
@@ -78,6 +79,13 @@ export interface PluginMainModule {
 
 export interface PluginMediaSource {
   url(recordId: string, fileName: string): string;
+  put(
+    recordId: string,
+    fileName: string,
+    data: Uint8Array,
+    contentType: string,
+  ): void;
+  removeRecord(recordId: string): void;
   dispose(): void;
 }
 

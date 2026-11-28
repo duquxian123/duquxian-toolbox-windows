@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { PluginRendererModule } from "../../../renderer/src/plugin/types";
 import { CaptureOverlay } from "./CaptureOverlay";
 import { HomePage } from "./HomePage";
@@ -10,7 +11,27 @@ function CaptureNavIcon({ size = 18 }: { size?: number }) {
 }
 
 function CaptureView({ params }: { params: URLSearchParams }) {
-  return <CaptureOverlay sessionId={params.get("sessionId") ?? ""} />;
+  const [sessionId, setSessionId] = useState(
+    params.get("sessionId") ?? "",
+  );
+
+  useEffect(
+    () =>
+      window.toolbox.onPluginEvent<{ sessionId?: unknown }>(
+        "capture",
+        "session-ready",
+        (payload) => {
+          if (typeof payload?.sessionId === "string") {
+            setSessionId(payload.sessionId);
+          }
+        },
+      ),
+    [],
+  );
+
+  return sessionId ? (
+    <CaptureOverlay key={sessionId} sessionId={sessionId} />
+  ) : null;
 }
 
 function PinView({ params }: { params: URLSearchParams }) {

@@ -11,6 +11,7 @@ const invoke = <T>(channel: string, payload?: unknown): Promise<T> =>
 export const captureApi: CaptureApi = {
   start: (mode: CaptureMode) => invoke("start", { mode }),
   getSession: (sessionId: string) => invoke("get-session", { sessionId }),
+  ready: (sessionId: string) => invoke("ready", { sessionId }),
   commit: (request: CommitRequest) => invoke("commit", request),
   cancel: (sessionId: string) => invoke("cancel", { sessionId }),
   getPin: (pinId: string) => invoke("get", { pinId }),

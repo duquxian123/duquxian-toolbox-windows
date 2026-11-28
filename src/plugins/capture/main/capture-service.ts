@@ -5,7 +5,10 @@ import {
   nativeImage,
   screen,
 } from "electron";
-import type { BrowserWindow } from "electron";
+import type {
+  BrowserWindow,
+  BrowserWindowConstructorOptions,
+} from "electron";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -36,6 +39,12 @@ import type {
   Rectangle,
   WindowTarget,
 } from "../shared/types";
+import {
+  findDisplaySource,
+  thumbnailSizeForDisplays,
+} from "./display-capture";
+import { NativeCaptureClient } from "./native-capture";
+import { matchNativeMonitors } from "./native-monitor";
 import { NativeWindows } from "./native-windows";
 
 interface LastSelectionState {
@@ -45,26 +54,57 @@ interface LastSelectionState {
 
 interface SessionRecord {
   session: CaptureSession;
-  directory: string;
-  closing: boolean;
+}
+
+interface ReadyWaiter {
+  sessionId: string;
+  timer: NodeJS.Timeout;
+  resolve: () => void;
+  reject: (error: Error) => void;
 }
 
 export interface CaptureWindowHost {
   getMain(): BrowserWindow | null;
   create(spec: PluginWindowSpec): Promise<BrowserWindow>;
   close(window: BrowserWindow): void;
+  send(window: BrowserWindow, channel: string, payload?: unknown): void;
 }
 
 export interface CaptureSettingsProvider {
   get(): CaptureSettings;
 }
 
+const READY_TIMEOUT_MS = 2_000;
+
+const OVERLAY_OPTIONS: BrowserWindowConstructorOptions = {
+  show: false,
+  frame: false,
+  transparent: true,
+  backgroundColor: "#00000000",
+  resizable: false,
+  movable: false,
+  minimizable: false,
+  maximizable: false,
+  fullscreenable: false,
+  skipTaskbar: true,
+  alwaysOnTop: true,
+  hasShadow: false,
+  roundedCorners: false,
+  enableLargerThanScreen: true,
+};
+
 export class CaptureService {
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly nativeWindows = new NativeWindows();
   private readonly statePath: string;
+  private readonly intentionalOverlayCloses =
+    new WeakSet<BrowserWindow>();
   private overlay: BrowserWindow | null = null;
+  private overlayCreation: Promise<BrowserWindow> | null = null;
   private activeSessionId: string | null = null;
+  private readyWaiter: ReadyWaiter | null = null;
+  private disposed = false;
+  private readonly nativeCapture: NativeCaptureClient;
 
   constructor(
     private readonly windows: CaptureWindowHost,
@@ -77,9 +117,11 @@ export class CaptureService {
     private readonly logger: Logger,
   ) {
     this.statePath = join(userDataPath, "capture-state.json");
+    this.nativeCapture = new NativeCaptureClient(logger.child("native"));
   }
 
   async initialize(): Promise<void> {
+    this.nativeCapture.start();
     const sessionsRoot = join(this.userDataPath, "sessions");
     await ensureDirectory(sessionsRoot);
     await rm(this.pinsRoot, { recursive: true, force: true });
@@ -101,6 +143,11 @@ export class CaptureService {
           }
         }),
     );
+    try {
+      await this.ensureOverlay();
+    } catch (error) {
+      this.logger.warn("截图覆盖层预热失败", { error });
+    }
   }
 
   currentSessionId(): string | null {
@@ -108,158 +155,415 @@ export class CaptureService {
   }
 
   async start(mode: CaptureMode): Promise<void> {
-    if (this.sessions.size > 0) {
+    if (this.activeSessionId || this.sessions.size > 0) {
       throw new Error("已有截图正在进行");
     }
 
     const sessionId = randomUUID();
-    const sessionDirectory = join(this.userDataPath, "sessions", sessionId);
-    await ensureDirectory(sessionDirectory);
+    const startedAt = performance.now();
+    this.activeSessionId = sessionId;
     this.logger.info("开始截图", { mode, sessionId });
 
     try {
-      const displays = screen.getAllDisplays();
-      if (displays.length === 0) {
-        throw new Error("未找到可截图的显示器");
+      const [captureResult, overlayResult] = await Promise.allSettled([
+        this.captureSession(mode, sessionId, startedAt),
+        this.ensureOverlay(),
+      ]);
+      if (captureResult.status === "rejected") {
+        throw captureResult.reason;
       }
-      const virtualBounds = unionRects(displays.map((display) => display.bounds));
-      const capturedDisplays: DisplaySnapshot[] = [];
+      if (overlayResult.status === "rejected") {
+        throw overlayResult.reason;
+      }
 
-      for (const [index, display] of displays.entries()) {
-        const pixelWidth = Math.max(
-          1,
-          Math.round(display.bounds.width * display.scaleFactor),
-        );
-        const pixelHeight = Math.max(
-          1,
-          Math.round(display.bounds.height * display.scaleFactor),
-        );
-        const sources = await desktopCapturer.getSources({
-          types: ["screen"],
-          thumbnailSize: { width: pixelWidth, height: pixelHeight },
+      const session = captureResult.value;
+      const record: SessionRecord = { session };
+      this.sessions.set(sessionId, record);
+      this.activeSessionId = sessionId;
+      await this.presentOverlay(overlayResult.value, session, startedAt);
+    } catch (error) {
+      this.sessionMedia.removeRecord(sessionId);
+      this.clearReadyWaiter();
+      this.hideOverlay();
+      if (this.activeSessionId === sessionId) {
+        this.activeSessionId = null;
+      }
+      this.sessions.delete(sessionId);
+      this.logger.error("截图启动失败", { mode, sessionId, error });
+      throw error;
+    }
+  }
+
+  markRendererReady(sessionId: string): void {
+    const waiter = this.readyWaiter;
+    if (!waiter || waiter.sessionId !== sessionId) {
+      return;
+    }
+    this.readyWaiter = null;
+    clearTimeout(waiter.timer);
+    waiter.resolve();
+  }
+
+  private async captureSession(
+    mode: CaptureMode,
+    sessionId: string,
+    startedAt: number,
+  ): Promise<CaptureSession> {
+    const displays = screen.getAllDisplays();
+    if (displays.length === 0) {
+      throw new Error("未找到可截图的显示器");
+    }
+    const virtualBounds = unionRects(displays.map((display) => display.bounds));
+    const {
+      capturedDisplays,
+      backend,
+      sourcesDurationMs,
+      encodingDurationMs,
+    } = await this.captureDisplays(sessionId, displays, virtualBounds);
+
+    const windowsStartedAt = performance.now();
+    const windows = this.readWindows(virtualBounds);
+    const windowsDurationMs = Math.round(
+      performance.now() - windowsStartedAt,
+    );
+    const mainTitle = this.windows.getMain()?.getTitle();
+    this.logger.info("截图窗口候选已生成", {
+      windowCount: windows.length,
+      ownWindowIncluded: mainTitle
+        ? windows.some((window) => window.title === mainTitle)
+        : false,
+    });
+    const cursorPoint = screen.getCursorScreenPoint();
+    const cursorVisible = this.nativeWindows.cursorVisible();
+    const settings = this.settings.get();
+    const initialSelection =
+      mode === "repeat"
+        ? await this.repeatSelectionForDisplays(capturedDisplays, virtualBounds)
+        : this.initialSelectionForMode(
+            mode,
+            capturedDisplays,
+            cursorPoint,
+            virtualBounds,
+          );
+    const session: CaptureSession = {
+      id: sessionId,
+      createdAt: new Date().toISOString(),
+      mode,
+      virtualBounds,
+      displays: capturedDisplays,
+      windows,
+      cursor: {
+        x: cursorPoint.x - virtualBounds.x,
+        y: cursorPoint.y - virtualBounds.y,
+        visible: cursorVisible,
+      },
+      initialSelection,
+      autoCopy: settings.autoCopy && initialSelection === null,
+      captureCursor: settings.captureCursor,
+      primaryScaleFactor: screen.getPrimaryDisplay().scaleFactor,
+    };
+    this.logger.info("截图快照完成", {
+      sessionId,
+      displayCount: capturedDisplays.length,
+      backend,
+      durationMs: Math.round(performance.now() - startedAt),
+      sourcesDurationMs,
+      encodingDurationMs,
+      windowsDurationMs,
+    });
+    return session;
+  }
+
+  private async captureDisplays(
+    sessionId: string,
+    displays: Electron.Display[],
+    virtualBounds: Rectangle,
+  ): Promise<{
+    capturedDisplays: DisplaySnapshot[];
+    backend: "wgc" | "wgc+gdi" | "gdi" | "electron";
+    sourcesDurationMs: number;
+    encodingDurationMs: number;
+  }> {
+    const nativeStartedAt = performance.now();
+    try {
+      const nativeImages = await this.nativeCapture.capture();
+      const sourcesDurationMs = Math.round(
+        performance.now() - nativeStartedAt,
+      );
+      const physicalDisplays = displays.map((display) => ({
+        ...display,
+        bounds: screen.dipToScreenRect(null, display.bounds),
+      }));
+      const matches = matchNativeMonitors(physicalDisplays, nativeImages);
+      const encodingStartedAt = performance.now();
+      const capturedDisplays = matches.map(({ display, image }, index) => {
+        const bitmap = nativeImage.createFromBitmap(image.data, {
+          width: image.width,
+          height: image.height,
         });
-        const source =
-          sources.find(
-            (candidate) => String(candidate.display_id) === String(display.id),
-          ) ?? sources[index];
-        if (!source || source.thumbnail.isEmpty()) {
-          throw new Error(`无法捕获显示器 ${index + 1}`);
+        if (bitmap.isEmpty()) {
+          throw new Error(`无法读取显示器 ${index + 1} 的原生截图`);
         }
-
-        const image = source.thumbnail;
-        const imageSize = image.getSize();
-        const imagePath = join(sessionDirectory, `display-${index}.png`);
-        await writeFile(imagePath, image.toPNG());
-        capturedDisplays.push({
+        const fileName = `display-${index}.png`;
+        this.sessionMedia.put(
+          sessionId,
+          fileName,
+          bitmap.toPNG(),
+          "image/png",
+        );
+        return {
           id: String(display.id),
           label: display.label || `显示器 ${index + 1}`,
           globalBounds: { ...display.bounds },
           localBounds: localizeRect(display.bounds, virtualBounds),
           scaleFactor: display.scaleFactor,
-          pixelWidth: imageSize.width,
-          pixelHeight: imageSize.height,
-          imageUrl: this.sessionMedia.url(
-            sessionId,
-            `display-${index}.png`,
-          ),
-        });
-      }
-
-      const windows = this.readWindows(virtualBounds);
-      const mainTitle = this.windows.getMain()?.getTitle();
-      this.logger.info("截图窗口候选已生成", {
-        windowCount: windows.length,
-        ownWindowIncluded: mainTitle
-          ? windows.some((window) => window.title === mainTitle)
-          : false,
+          pixelWidth: image.width,
+          pixelHeight: image.height,
+          imageUrl: this.sessionMedia.url(sessionId, fileName),
+        };
       });
-      const cursorPoint = screen.getCursorScreenPoint();
-      const cursorVisible = this.nativeWindows.cursorVisible();
-      const settings = this.settings.get();
-      const initialSelection =
-        mode === "repeat"
-          ? await this.repeatSelectionForDisplays(capturedDisplays, virtualBounds)
-          : this.initialSelectionForMode(
-              mode,
-              capturedDisplays,
-              cursorPoint,
-              virtualBounds,
-            );
-      const session: CaptureSession = {
-        id: sessionId,
-        createdAt: new Date().toISOString(),
-        mode,
-        virtualBounds,
-        displays: capturedDisplays,
-        windows,
-        cursor: {
-          x: cursorPoint.x - virtualBounds.x,
-          y: cursorPoint.y - virtualBounds.y,
-          visible: cursorVisible,
-        },
-        initialSelection,
-        autoCopy: settings.autoCopy && initialSelection === null,
-        captureCursor: settings.captureCursor,
-        primaryScaleFactor: screen.getPrimaryDisplay().scaleFactor,
+      return {
+        capturedDisplays,
+        backend:
+          nativeImages.every((image) => image.backend === "gdi")
+            ? "gdi"
+            : nativeImages.some((image) => image.backend === "gdi")
+              ? "wgc+gdi"
+              : "wgc",
+        sourcesDurationMs,
+        encodingDurationMs: Math.round(
+          performance.now() - encodingStartedAt,
+        ),
       };
-
-      const record: SessionRecord = {
-        session,
-        directory: sessionDirectory,
-        closing: false,
-      };
-      this.sessions.set(sessionId, record);
-      this.activeSessionId = sessionId;
-
-      const overlay = await this.windows.create({
-        role: "overlay",
-        view: "capture",
-        params: {
-          sessionId,
-          initialSelection: initialSelection ? "1" : "0",
-        },
-        bounds: virtualBounds,
-        options: {
-          show: false,
-          frame: false,
-          transparent: true,
-          backgroundColor: "#00000000",
-          resizable: false,
-          movable: false,
-          minimizable: false,
-          maximizable: false,
-          fullscreenable: false,
-          skipTaskbar: true,
-          alwaysOnTop: true,
-          hasShadow: false,
-          roundedCorners: false,
-          enableLargerThanScreen: true,
-        },
-        onClosed: () => {
-          this.overlay = null;
-          const active = this.sessions.get(sessionId);
-          if (active && !active.closing) {
-            void this.cancel(sessionId);
-          }
-        },
-      });
-      this.overlay = overlay;
-      if (!overlay.isDestroyed()) {
-        overlay.show();
-        overlay.setBounds({
-          x: Math.round(virtualBounds.x),
-          y: Math.round(virtualBounds.y),
-          width: Math.round(virtualBounds.width),
-          height: Math.round(virtualBounds.height),
-        });
-        overlay.setAlwaysOnTop(true, "screen-saver");
-        overlay.focus();
-      }
     } catch (error) {
-      await rm(sessionDirectory, { recursive: true, force: true });
-      this.logger.error("截图启动失败", { mode, sessionId, error });
+      this.sessionMedia.removeRecord(sessionId);
+      this.logger.warn("原生截图失败，回退 Electron 抓屏", { error });
+    }
+
+    const fallbackStartedAt = performance.now();
+    const sources = await desktopCapturer.getSources({
+      types: ["screen"],
+      thumbnailSize: thumbnailSizeForDisplays(displays),
+    });
+    const sourcesDurationMs = Math.round(
+      performance.now() - fallbackStartedAt,
+    );
+    const encodingStartedAt = performance.now();
+    const capturedDisplays = displays.map((display, index) => {
+      const source = findDisplaySource(sources, String(display.id), index);
+      if (!source || source.thumbnail.isEmpty()) {
+        throw new Error(`无法捕获显示器 ${index + 1}`);
+      }
+      const imageSize = source.thumbnail.getSize();
+      const fileName = `display-${index}.png`;
+      this.sessionMedia.put(
+        sessionId,
+        fileName,
+        source.thumbnail.toPNG(),
+        "image/png",
+      );
+      return {
+        id: String(display.id),
+        label: display.label || `显示器 ${index + 1}`,
+        globalBounds: { ...display.bounds },
+        localBounds: localizeRect(display.bounds, virtualBounds),
+        scaleFactor: display.scaleFactor,
+        pixelWidth: imageSize.width,
+        pixelHeight: imageSize.height,
+        imageUrl: this.sessionMedia.url(sessionId, fileName),
+      };
+    });
+    return {
+      capturedDisplays,
+      backend: "electron",
+      sourcesDurationMs,
+      encodingDurationMs: Math.round(
+        performance.now() - encodingStartedAt,
+      ),
+    };
+  }
+
+  private async presentOverlay(
+    initialOverlay: BrowserWindow,
+    session: CaptureSession,
+    startedAt: number,
+  ): Promise<void> {
+    let overlay = initialOverlay;
+    try {
+      await this.prepareOverlay(overlay, session, true);
+    } catch (error) {
+      this.logger.warn("复用截图覆盖层失败，正在重建", { error });
+      this.closeOverlayWindow(overlay);
+      overlay = await this.createOverlay(session.id);
+      try {
+        await this.prepareOverlay(overlay, session, false);
+      } catch (fallbackError) {
+        this.closeOverlayWindow(overlay);
+        throw fallbackError;
+      }
+    }
+
+    if (
+      this.disposed ||
+      this.activeSessionId !== session.id ||
+      overlay.isDestroyed()
+    ) {
+      throw new Error("截图覆盖层已关闭");
+    }
+    this.overlay = overlay;
+    this.showOverlay(overlay, session.virtualBounds);
+    this.logger.info("截图覆盖层已显示", {
+      sessionId: session.id,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+  }
+
+  private async prepareOverlay(
+    overlay: BrowserWindow,
+    session: CaptureSession,
+    announce: boolean,
+  ): Promise<void> {
+    if (overlay.isDestroyed()) {
+      throw new Error("截图覆盖层不可用");
+    }
+    this.overlay = overlay;
+    this.placeOverlay(overlay, session.virtualBounds);
+    const readyStartedAt = performance.now();
+    const ready = this.waitForRendererReady(session.id);
+    try {
+      if (announce) {
+        this.windows.send(overlay, "session-ready", {
+          sessionId: session.id,
+        });
+      }
+      await ready;
+      this.logger.info("截图覆盖层已就绪", {
+        sessionId: session.id,
+        durationMs: Math.round(performance.now() - readyStartedAt),
+      });
+    } catch (error) {
+      this.clearReadyWaiter();
       throw error;
     }
+  }
+
+  private waitForRendererReady(sessionId: string): Promise<void> {
+    this.clearReadyWaiter();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.readyWaiter?.sessionId !== sessionId) {
+          return;
+        }
+        this.readyWaiter = null;
+        reject(new Error("截图覆盖层响应超时"));
+      }, READY_TIMEOUT_MS);
+      this.readyWaiter = {
+        sessionId,
+        timer,
+        resolve,
+        reject,
+      };
+    });
+  }
+
+  private clearReadyWaiter(): void {
+    const waiter = this.readyWaiter;
+    if (!waiter) {
+      return;
+    }
+    this.readyWaiter = null;
+    clearTimeout(waiter.timer);
+    waiter.reject(new Error("截图会话已取消"));
+  }
+
+  private async ensureOverlay(): Promise<BrowserWindow> {
+    if (this.disposed) {
+      throw new Error("截图插件已停止");
+    }
+    if (this.overlay && !this.overlay.isDestroyed()) {
+      return this.overlay;
+    }
+    if (this.overlayCreation) {
+      return this.overlayCreation;
+    }
+
+    const creation = this.createOverlay();
+    this.overlayCreation = creation;
+    try {
+      return await creation;
+    } finally {
+      if (this.overlayCreation === creation) {
+        this.overlayCreation = null;
+      }
+    }
+  }
+
+  private async createOverlay(sessionId?: string): Promise<BrowserWindow> {
+    let created: BrowserWindow | null = null;
+    created = await this.windows.create({
+      role: "overlay",
+      view: "capture",
+      params: sessionId ? { sessionId } : {},
+      show: false,
+      options: OVERLAY_OPTIONS,
+      onClosed: () => {
+        const overlay = created;
+        if (!overlay) {
+          return;
+        }
+        if (this.overlay === overlay) {
+          this.overlay = null;
+        }
+        if (
+          !this.disposed &&
+          !this.intentionalOverlayCloses.has(overlay) &&
+          this.activeSessionId
+        ) {
+          const sessionIdToCancel = this.activeSessionId;
+          this.logger.warn("截图覆盖层意外关闭", {
+            sessionId: sessionIdToCancel,
+          });
+          void this.cancel(sessionIdToCancel);
+        }
+      },
+    });
+    this.overlay = created;
+    if (this.disposed && !created.isDestroyed()) {
+      this.intentionalOverlayCloses.add(created);
+      this.windows.close(created);
+      throw new Error("截图插件已停止");
+    }
+    return created;
+  }
+
+  private closeOverlayWindow(overlay: BrowserWindow): void {
+    if (overlay.isDestroyed()) {
+      return;
+    }
+    this.intentionalOverlayCloses.add(overlay);
+    if (this.overlay === overlay) {
+      this.overlay = null;
+    }
+    this.windows.close(overlay);
+  }
+
+  private placeOverlay(overlay: BrowserWindow, bounds: Rectangle): void {
+    if (overlay.isDestroyed()) {
+      return;
+    }
+    overlay.setBounds({
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.round(bounds.width),
+      height: Math.round(bounds.height),
+    });
+  }
+
+  private showOverlay(overlay: BrowserWindow, bounds: Rectangle): void {
+    this.placeOverlay(overlay, bounds);
+    overlay.setAlwaysOnTop(true, "screen-saver");
+    overlay.show();
+    overlay.focus();
   }
 
   getSession(sessionId: string): CaptureSession {
@@ -369,34 +673,45 @@ export class CaptureService {
   async cancel(sessionId: string): Promise<void> {
     const record = this.sessions.get(sessionId);
     if (!record) {
+      if (this.activeSessionId === sessionId) {
+        this.activeSessionId = null;
+      }
+      this.sessionMedia.removeRecord(sessionId);
+      this.hideOverlay();
+      this.clearReadyWaiter();
       return;
     }
     this.logger.info("取消截图", { sessionId });
-    record.closing = true;
-    this.closeOverlay();
+    this.hideOverlay();
+    this.clearReadyWaiter();
     this.sessions.delete(sessionId);
     if (this.activeSessionId === sessionId) {
       this.activeSessionId = null;
     }
-    await rm(record.directory, {
-      recursive: true,
-      force: true,
-      maxRetries: 3,
-      retryDelay: 100,
-    });
+    this.sessionMedia.removeRecord(sessionId);
   }
 
   async dispose(): Promise<void> {
-    const sessionIds = [...this.sessions.keys()];
+    this.disposed = true;
+    this.nativeCapture.stop();
+    this.clearReadyWaiter();
+    const sessionIds = [
+      ...new Set([
+        ...this.sessions.keys(),
+        ...(this.activeSessionId ? [this.activeSessionId] : []),
+      ]),
+    ];
     await Promise.all(sessionIds.map((sessionId) => this.cancel(sessionId)));
-    this.overlay = null;
     this.activeSessionId = null;
+    if (this.overlay) {
+      this.closeOverlayWindow(this.overlay);
+    }
+    this.overlay = null;
   }
 
-  private closeOverlay(): void {
-    if (this.overlay) {
-      this.windows.close(this.overlay);
-      this.overlay = null;
+  private hideOverlay(): void {
+    if (this.overlay && !this.overlay.isDestroyed()) {
+      this.overlay.hide();
     }
   }
 
@@ -526,18 +841,13 @@ export class CaptureService {
     if (!record) {
       return;
     }
-    record.closing = true;
-    this.closeOverlay();
+    this.hideOverlay();
+    this.clearReadyWaiter();
     this.sessions.delete(sessionId);
     if (this.activeSessionId === sessionId) {
       this.activeSessionId = null;
     }
-    await rm(record.directory, {
-      recursive: true,
-      force: true,
-      maxRetries: 3,
-      retryDelay: 100,
-    });
+    this.sessionMedia.removeRecord(sessionId);
   }
 }
 

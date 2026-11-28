@@ -50,6 +50,19 @@ export function installToolboxProtocol(options: {
         if (!source || !id || !filename || rest.length > 0) {
           return new Response("Bad Request", { status: 400 });
         }
+        const record = options.media.getRecord(source, id, filename);
+        if (record) {
+          return new Response(record.data, {
+            status: 200,
+            headers: {
+              "Content-Type": record.contentType,
+              "Cache-Control": "no-store",
+              "X-Content-Type-Options": "nosniff",
+              "Access-Control-Allow-Origin": "*",
+              "Cross-Origin-Resource-Policy": "cross-origin",
+            },
+          });
+        }
         const root = options.media.get(source);
         if (!root) {
           return new Response("Not Found", { status: 404 });

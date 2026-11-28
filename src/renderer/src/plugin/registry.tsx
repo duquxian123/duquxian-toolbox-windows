@@ -23,26 +23,28 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function loadPluginModules(): Promise<void> {
+export function loadPluginModules(pluginId?: string): Promise<void> {
   if (loading) {
     return loading;
   }
   loading = (async () => {
     const results = await Promise.all(
-      Object.entries(loaders).map(async ([path, load]) => {
-        const id = pluginIdFromPath(path);
-        try {
-          const loaded = await load();
-          if (!loaded.default || loaded.default.id !== id) {
-            throw new Error("渲染入口无默认导出，或 ID 与目录名不一致");
+      Object.entries(loaders)
+        .filter(([path]) => !pluginId || pluginIdFromPath(path) === pluginId)
+        .map(async ([path, load]) => {
+          const id = pluginIdFromPath(path);
+          try {
+            const loaded = await load();
+            if (!loaded.default || loaded.default.id !== id) {
+              throw new Error("渲染入口无默认导出，或 ID 与目录名不一致");
+            }
+            return loaded.default;
+          } catch (error) {
+            pluginLoadErrors.set(id, errorMessage(error));
+            console.error(`插件 ${id} 渲染入口加载失败`, error);
+            return null;
           }
-          return loaded.default;
-        } catch (error) {
-          pluginLoadErrors.set(id, errorMessage(error));
-          console.error(`插件 ${id} 渲染入口加载失败`, error);
-          return null;
-        }
-      }),
+        }),
     );
 
     for (const module of results) {

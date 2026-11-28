@@ -30,3 +30,5 @@ Thumbs.db
 
 zctemp/
 src/plugins/battery/resources/system-batteries.exe
+src/plugins/capture/resources/wgc-capture.exe
+src/plugins/capture/resources/wgc-capture.log

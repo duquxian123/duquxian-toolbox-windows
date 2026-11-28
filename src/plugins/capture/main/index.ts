@@ -39,6 +39,8 @@ export default {
         getMain: () => ctx.windows.getMain(),
         create: (spec) => ctx.windows.create(spec),
         close: (window) => ctx.windows.close(window),
+        send: (window, channel, payload) =>
+          ctx.windows.send(window, channel, payload),
       },
       settings,
       userDataPath,
@@ -73,6 +75,18 @@ export default {
           throw new Error("截图会话参数无效");
         }
         return service.getSession(sessionId);
+      },
+      { roles: ["overlay"] },
+    );
+
+    ctx.ipc.handle(
+      "ready",
+      (payload) => {
+        const sessionId = (payload as { sessionId?: unknown }).sessionId;
+        if (typeof sessionId !== "string") {
+          throw new Error("截图会话参数无效");
+        }
+        service.markRendererReady(sessionId);
       },
       { roles: ["overlay"] },
     );

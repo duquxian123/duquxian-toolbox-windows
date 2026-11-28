@@ -185,6 +185,12 @@ function createPluginContext(
           view: spec.view ? pluginView(meta.id, spec.view) : undefined,
         }),
       close: (window) => services.windows.close(window),
+      send: (window, channel, payload) => {
+        if (window.isDestroyed()) {
+          return;
+        }
+        window.webContents.send(pluginChannel(meta.id, channel), payload);
+      },
     },
     tray: {
       contribute: (provider) => {

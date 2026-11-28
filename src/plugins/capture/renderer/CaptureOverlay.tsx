@@ -91,8 +91,20 @@ export function CaptureOverlay({ sessionId }: { sessionId: string }) {
         } else {
           setPhase("select");
         }
+        await nextTask();
+        if (active) {
+          await captureApi.ready(sessionId);
+        }
       })
       .catch((loadError) => {
+        void window.toolbox.reportLog(
+          "error",
+          "截图覆盖层加载失败",
+          {
+            sessionId,
+            error: errorMessage(loadError),
+          },
+        );
         setError(errorMessage(loadError));
         setPhase("select");
       });
@@ -492,6 +504,7 @@ export function CaptureOverlay({ sessionId }: { sessionId: string }) {
   return (
     <div
       className={`capture-overlay ${phase}`}
+      data-session-id={session.id}
       onPointerMove={rootPointerMove}
       onPointerUp={rootPointerUp}
       onPointerLeave={() => setHoverWindow(null)}
@@ -996,5 +1009,9 @@ function addTextAnnotation(
       strokeWidth,
     },
   ]);
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 

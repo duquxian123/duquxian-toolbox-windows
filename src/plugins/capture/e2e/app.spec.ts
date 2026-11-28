@@ -4,6 +4,26 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+type ElectronApp = Awaited<ReturnType<typeof electron.launch>>;
+
+async function expectCaptureOverlayHidden(
+  electronApp: ElectronApp,
+): Promise<void> {
+  await expect
+    .poll(() =>
+      electronApp.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().some(
+          (window) =>
+            window.isVisible() &&
+            /view=capture(?:%3A|:)capture/.test(
+              window.webContents.getURL(),
+            ),
+        ),
+      ),
+    )
+    .toBe(false);
+}
+
 test("launches and completes a region screenshot", async () => {
   const userData = await mkdtemp(join(tmpdir(), "toolbox-e2e-"));
   const electronApp = await electron.launch({
@@ -22,11 +42,15 @@ test("launches and completes a region screenshot", async () => {
       .click();
     await expect(mainPage.getByRole("button", { name: /开始截图/ }).first()).toBeVisible();
 
-    const overlayPromise = electronApp.waitForEvent("window");
     await mainPage.evaluate(() =>
       window.toolbox.invokePlugin("capture", "start", { mode: "region" }),
     );
-    const overlay = await overlayPromise;
+    const overlay = electronApp
+      .windows()
+      .find((page) => /view=capture(?:%3A|:)capture/.test(page.url()));
+    if (!overlay) {
+      throw new Error("找不到截图覆盖层");
+    }
     overlay.on("pageerror", (error) => {
       console.error("OVERLAY_PAGE_ERROR", error.message);
     });
@@ -42,16 +66,20 @@ test("launches and completes a region screenshot", async () => {
         BrowserWindow.getAllWindows().some(
           (window) =>
             window.isVisible() &&
-            !window.webContents.getURL().includes("sessionId="),
+            !window.webContents.getURL().includes("view="),
         ),
       ),
     ).toBe(true);
+    const firstSessionId =
+      (await overlay
+        .locator(".capture-overlay")
+        .getAttribute("data-session-id")) ?? "";
     const firstSession = await overlay.evaluate(
       (id) =>
         window.toolbox.invokePlugin("capture", "get-session", {
           sessionId: id,
         }),
-      new URL(overlay.url()).searchParams.get("sessionId") ?? "",
+      firstSessionId,
     );
     expect(
       firstSession.windows.some(
@@ -66,6 +94,17 @@ test("launches and completes a region screenshot", async () => {
       width: firstSession.virtualBounds.width,
       height: firstSession.virtualBounds.height,
     });
+    const captureLog = (
+      await mainPage.evaluate(() => window.toolbox.getLogs())
+    ).content
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .find((entry) => entry.message === "截图快照完成");
+    if (!captureLog) {
+      throw new Error("缺少截图快照日志");
+    }
+    expect(JSON.parse(captureLog.data).backend).toBe("wgc");
     await overlay.screenshot({ path: "test-results/capture-overlay.png" });
 
     await overlay.mouse.move(260, 180);
@@ -105,7 +144,7 @@ test("launches and completes a region screenshot", async () => {
     await overlay.screenshot({ path: "test-results/capture-editor.png" });
     await overlay.locator(".toolbar-primary").click();
 
-    await expect.poll(async () => overlay.isClosed()).toBe(true);
+    await expectCaptureOverlayHidden(electronApp);
     expect(
       await electronApp.evaluate(async ({ clipboard }) =>
         clipboard.has("image/png"),
@@ -115,12 +154,12 @@ test("launches and completes a region screenshot", async () => {
       await mainPage.evaluate(() => "plugins" in window),
     ).toBe(false);
 
-    const edgeOverlayPromise = electronApp.waitForEvent("window");
     await mainPage.evaluate(() =>
       window.toolbox.invokePlugin("capture", "start", { mode: "region" }),
     );
-    const edgeOverlay = await edgeOverlayPromise;
+    const edgeOverlay = overlay;
     await edgeOverlay.locator(".capture-overlay").waitFor({ state: "visible" });
+    expect(await edgeOverlay.locator(".annotation-toolbar").count()).toBe(0);
     await edgeOverlay.mouse.move(viewport.width - 520, 180);
     await edgeOverlay.mouse.down();
     await edgeOverlay.mouse.move(viewport.width - 8, 680, { steps: 8 });
@@ -150,29 +189,40 @@ test("launches and completes a region screenshot", async () => {
     await expect(edgeOverlay.getByRole("button", { name: /复制/ })).toBeVisible();
     await expect(edgeOverlay.locator(".toolbar-close")).toBeVisible();
     await edgeOverlay.locator(".toolbar-close").click();
-    await expect.poll(async () => edgeOverlay.isClosed()).toBe(true);
+    await expectCaptureOverlayHidden(electronApp);
 
-    const repeatOverlayPromise = electronApp.waitForEvent("window");
     await mainPage.evaluate(() =>
       window.toolbox.invokePlugin("capture", "start", { mode: "repeat" }),
     );
-    const repeatOverlay = await repeatOverlayPromise;
+    const repeatOverlay = overlay;
     await expect(repeatOverlay.locator(".annotation-toolbar")).toBeVisible();
     await electronApp.evaluate(({ clipboard }) => clipboard.clear());
     await repeatOverlay.keyboard.press("Enter");
-    await expect.poll(async () => repeatOverlay.isClosed()).toBe(true);
+    await expectCaptureOverlayHidden(electronApp);
     expect(
       await electronApp.evaluate(async ({ clipboard }) =>
         clipboard.has("image/png"),
       ),
     ).toBe(true);
 
-    const windowOverlayPromise = electronApp.waitForEvent("window");
+    await electronApp.evaluate(({ BrowserWindow }) => {
+      const mainWindow = BrowserWindow.getAllWindows().find(
+        (window) => !window.webContents.getURL().includes("view="),
+      );
+      mainWindow?.show();
+      mainWindow?.moveTop();
+      mainWindow?.focus();
+    });
+    await mainPage.waitForTimeout(500);
     await mainPage.evaluate(() =>
       window.toolbox.invokePlugin("capture", "start", { mode: "region" }),
     );
-    const windowOverlay = await windowOverlayPromise;
-    const sessionId = new URL(windowOverlay.url()).searchParams.get("sessionId") ?? "";
+    const windowOverlay = overlay;
+    await windowOverlay.locator(".capture-overlay").waitFor({ state: "visible" });
+    const sessionId =
+      (await windowOverlay
+        .locator(".capture-overlay")
+        .getAttribute("data-session-id")) ?? "";
     const captureSession = await windowOverlay.evaluate(
       (id) =>
         window.toolbox.invokePlugin("capture", "get-session", {
@@ -185,23 +235,24 @@ test("launches and completes a region screenshot", async () => {
       (window: { title: string }) => window.title === "独去闲工具箱",
     );
     expect(ownWindow).toBeDefined();
-    const ownCenter = {
-      x: ownWindow.localBounds.x + ownWindow.localBounds.width / 2,
-      y: ownWindow.localBounds.y + ownWindow.localBounds.height / 2,
+    const topWindow = captureSession.windows[0];
+    const topCenter = {
+      x: topWindow.localBounds.x + topWindow.localBounds.width / 2,
+      y: topWindow.localBounds.y + topWindow.localBounds.height / 2,
     };
-    await windowOverlay.mouse.move(ownCenter.x, ownCenter.y);
+    await windowOverlay.mouse.move(topCenter.x, topCenter.y);
     await windowOverlay.waitForTimeout(300);
     await windowOverlay.screenshot({ path: "test-results/window-hover.png" });
     await expect(windowOverlay.locator(".window-highlight")).toBeVisible();
     await expect(windowOverlay.locator(".window-highlight span")).toHaveText(
-      "独去闲工具箱",
+      topWindow.title,
     );
     expect(await windowOverlay.locator(".capture-dim").count()).toBe(0);
     expect(await windowOverlay.locator(".shade").count()).toBe(4);
-    await windowOverlay.mouse.click(ownCenter.x, ownCenter.y);
+    await windowOverlay.mouse.click(topCenter.x, topCenter.y);
     await expect(windowOverlay.locator(".annotation-toolbar")).toBeVisible();
     await windowOverlay.locator(".toolbar-close").click();
-    await expect.poll(async () => windowOverlay.isClosed()).toBe(true);
+    await expectCaptureOverlayHidden(electronApp);
 
     const saveDirectory = join(userData, "saved");
     await mainPage.evaluate(
@@ -211,26 +262,24 @@ test("launches and completes a region screenshot", async () => {
         }),
       saveDirectory,
     );
-    const saveOverlayPromise = electronApp.waitForEvent("window");
     await mainPage.evaluate(() =>
       window.toolbox.invokePlugin("capture", "start", {
         mode: "fullscreen",
       }),
     );
-    const saveOverlay = await saveOverlayPromise;
+    const saveOverlay = overlay;
     await expect(saveOverlay.locator(".annotation-toolbar")).toBeVisible();
     await saveOverlay.getByRole("button", { name: /保存/ }).click();
-    await expect.poll(async () => saveOverlay.isClosed()).toBe(true);
+    await expectCaptureOverlayHidden(electronApp);
     expect(existsSync(saveDirectory)).toBe(true);
     expect((await readdir(saveDirectory)).some((name) => name.endsWith(".png"))).toBe(true);
 
-    const pinOverlayPromise = electronApp.waitForEvent("window");
     await mainPage.evaluate(() =>
       window.toolbox.invokePlugin("capture", "start", {
         mode: "fullscreen",
       }),
     );
-    const pinOverlay = await pinOverlayPromise;
+    const pinOverlay = overlay;
     await expect(pinOverlay.locator(".annotation-toolbar")).toBeVisible();
     const pinWindowPromise = electronApp.waitForEvent("window");
     await pinOverlay.getByRole("button", { name: /贴图/ }).click();

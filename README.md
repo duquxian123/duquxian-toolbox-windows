@@ -151,7 +151,7 @@ Electron 运行时必须保留整个 `win-unpacked` 文件夹，不能只复制 
 React 渲染进程
   ↕ 受限 preload IPC
 Electron 主进程
-  ├─ 截图会话与冻结画面
+  ├─ 截图会话与冻结画面（WGC + D3D11，GDI / Electron 兜底）
   ├─ Battery Hub 电量轮询、历史与通知
   ├─ 独立 node-hid 工作进程和设备驱动
   ├─ HID 驱动：JZ M7、GameSir Nova 2 Lite、Logitech、Razer、Sony 等
@@ -167,6 +167,7 @@ Electron 主进程
 ## 已知限制
 
 - DRM 保护画面和部分独占全屏游戏可能无法捕获。
+- Windows Graphics Capture 不可用时会自动回退到 GDI 或 Electron 抓屏，速度会低于原生 WGC 路径。
 - 当前不支持滚动截图、OCR、录屏和截图搜索。
 - 跨显示器与混合 DPI 已有坐标几何测试，但实机验收环境只有单显示器。
 - 自定义系统光标开启后会合成可见指针，特殊光标样式可能回退为默认箭头。

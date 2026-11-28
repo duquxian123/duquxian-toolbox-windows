@@ -41,7 +41,8 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 async function boot(): Promise<void> {
-  await loadPluginModules();
+  const pluginId = view?.split(":")[0] || undefined;
+  await loadPluginModules(pluginId);
   const ViewComponent = view ? pluginViews[view] : undefined;
   if (!view) {
     root.render(
@@ -52,11 +53,11 @@ async function boot(): Promise<void> {
     return;
   }
 
-  const pluginId = view.split(":")[0] || "unknown";
+  const activePluginId = pluginId ?? "unknown";
   if (!ViewComponent) {
     root.render(
       <PluginErrorCard
-        pluginId={pluginId}
+        pluginId={activePluginId}
         message="找不到该插件视图，插件可能已被删除或加载失败。"
         onRetry={() => window.location.reload()}
       />,
@@ -66,7 +67,7 @@ async function boot(): Promise<void> {
 
   root.render(
     <StrictMode>
-      <PluginErrorBoundary pluginId={pluginId}>
+      <PluginErrorBoundary pluginId={activePluginId}>
         <ViewComponent params={params} />
       </PluginErrorBoundary>
     </StrictMode>,

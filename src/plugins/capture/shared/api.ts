@@ -13,6 +13,7 @@ import type {
 export interface CaptureApi {
   start(mode: CaptureMode): Promise<{ ok: boolean; error?: string }>;
   getSession(sessionId: string): Promise<CaptureSession>;
+  ready(sessionId: string): Promise<void>;
   commit(request: CommitRequest): Promise<CommitResult>;
   cancel(sessionId: string): Promise<void>;
   getPin(pinId: string): Promise<PinInfo>;
