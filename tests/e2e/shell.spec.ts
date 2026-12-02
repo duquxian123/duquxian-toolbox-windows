@@ -20,7 +20,28 @@ test("launches the shell and opens core settings", async () => {
     await expect(page.locator(".sidebar-tools .nav-item").first()).toBeVisible();
     await expect(
       page.locator(".sidebar-tools .nav-item span"),
-    ).toHaveText(["Battery Hub", "媒体整理"]);
+    ).toHaveText(["Battery Hub", "JZM7鼠标驱动", "媒体整理"]);
+
+    await page.getByRole("button", { name: "JZM7鼠标驱动" }).click();
+    await expect(
+      page.getByRole("heading", { name: "JZM7 鼠标驱动" }),
+    ).toBeVisible();
+    await expect(page.getByRole("tab")).toHaveText(["性能", "侧键", "宏"]);
+    await expect(
+      page.locator(".jzm7-field select").filter({ hasText: "1000 Hz" }),
+    ).toHaveCount(1);
+    await page.getByRole("tab", { name: "侧键" }).click();
+    await expect(
+      page.getByRole("heading", { name: "侧键映射" }),
+    ).toBeVisible();
+    await expect(page.locator(".jzm7-side-config-box")).toHaveCount(2);
+    const sideKey = page.locator(".jzm7-side-config-box").first();
+    await sideKey.locator("select").selectOption("custom");
+    await sideKey.getByRole("button", { name: "组合键" }).click();
+    await page.keyboard.press("Control+W");
+    await expect(sideKey.getByRole("button", { name: "Ctrl+W" })).toBeVisible();
+    await page.getByRole("button", { name: "取消修改" }).click();
+    await expect(sideKey.locator("select")).toHaveValue("forward");
 
     const logPath = join(userData, "logs", "toolbox.log");
     await expect
