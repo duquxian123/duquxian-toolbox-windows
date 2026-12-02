@@ -27,6 +27,14 @@ test("launches the shell and opens core settings", async () => {
       page.getByRole("heading", { name: "JZM7 鼠标驱动" }),
     ).toBeVisible();
     await expect(page.getByRole("tab")).toHaveText(["侧键", "宏", "性能"]);
+    await expect(page.getByRole("tab", { name: "侧键" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(
+      page.getByRole("heading", { name: "侧键映射" }),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: "性能" }).click();
     await expect(
       page.locator(".jzm7-field select").filter({ hasText: "1000 Hz" }),
     ).toHaveCount(1);
@@ -47,6 +55,7 @@ test("launches the shell and opens core settings", async () => {
     ).toHaveCount(0);
 
     const profileChips = page.locator(".jzm7-profile-chip");
+    await expect(profileChips.first().locator("span")).toHaveCount(0);
     await profileChips.nth(1).click();
     await expect(page.getByRole("button", { name: "取消修改" })).toBeVisible();
     await page.getByRole("button", { name: "取消修改" }).click();
@@ -60,9 +69,44 @@ test("launches the shell and opens core settings", async () => {
       page.getByRole("heading", { name: "侧键映射" }),
     ).toBeVisible();
     await expect(page.locator(".jzm7-side-config-box")).toHaveCount(2);
-    const sideKey = page.locator(".jzm7-side-config-box").first();
-    await sideKey.locator("select").selectOption("custom");
-    await sideKey.getByRole("button", { name: "组合键" }).click();
+    const sideCard = page.locator(".jzm7-card.jzm7-side-card");
+    const sideConfigBoxes = page.locator(".jzm7-side-config-box");
+    const sideCardBox = await sideCard.boundingBox();
+    expect(sideCardBox).not.toBeNull();
+    expect(sideCardBox!.width).toBeLessThanOrEqual(760);
+    await expect(sideCard.getByText("靠近滚轮", { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(sideCard.getByText("后侧", { exact: true })).toHaveCount(0);
+    const initialSideBoxes = await sideConfigBoxes.evaluateAll((boxes) =>
+      boxes.map((box) => ({
+        width: box.getBoundingClientRect().width,
+        height: box.getBoundingClientRect().height,
+      })),
+    );
+    const sideKey = sideConfigBoxes.first();
+    const sideSelect = sideKey.locator("select");
+    const sideBoxBox = await sideKey.boundingBox();
+    const sideSelectBox = await sideSelect.boundingBox();
+    expect(sideBoxBox).not.toBeNull();
+    expect(sideSelectBox).not.toBeNull();
+    expect(sideSelectBox!.width).toBeLessThanOrEqual(sideBoxBox!.width * 0.55);
+    await sideSelect.selectOption("custom");
+    const customButton = sideKey.getByRole("button", { name: "组合键" });
+    await expect(customButton).toBeVisible();
+    const customButtonBox = await customButton.boundingBox();
+    expect(customButtonBox).not.toBeNull();
+    expect(customButtonBox!.x).toBeGreaterThanOrEqual(
+      sideSelectBox!.x + sideSelectBox!.width,
+    );
+    const customSideBoxes = await sideConfigBoxes.evaluateAll((boxes) =>
+      boxes.map((box) => ({
+        width: box.getBoundingClientRect().width,
+        height: box.getBoundingClientRect().height,
+      })),
+    );
+    expect(customSideBoxes).toEqual(initialSideBoxes);
+    await customButton.click();
     await page.keyboard.press("Control+W");
     await expect(sideKey.getByRole("button", { name: "Ctrl+W" })).toBeVisible();
     await page.getByRole("button", { name: "取消修改" }).click();

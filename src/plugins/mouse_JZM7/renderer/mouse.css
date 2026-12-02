@@ -73,13 +73,6 @@
   cursor: pointer;
 }
 
-.jzm7-profile-chip span {
-  color: var(--text-tertiary);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-}
-
 .jzm7-profile-chip strong {
   overflow: hidden;
   font-size: 13px;
@@ -245,6 +238,11 @@
 
 .jzm7-card.span-2 {
   grid-column: span 2;
+}
+
+.jzm7-side-card {
+  grid-column: 1 / -1;
+  width: min(100%, 760px);
 }
 
 .overview-grid {
@@ -530,7 +528,7 @@
 
 .jzm7-side-line {
   fill: none;
-  stroke: #d46655;
+  stroke: var(--jz-accent);
   stroke-width: 3;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -538,7 +536,7 @@
 
 .jzm7-side-callout {
   fill: var(--surface);
-  stroke: #d46655;
+  stroke: var(--jz-accent);
   stroke-width: 2;
 }
 
@@ -549,7 +547,7 @@
 }
 
 .jzm7-side-tag {
-  fill: #d46655;
+  fill: var(--jz-accent);
   font-family: var(--font-mono);
   font-size: 15px;
   font-weight: 750;
@@ -570,9 +568,11 @@
 .jzm7-side-config-box {
   position: relative;
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
   gap: 10px;
   padding: 15px;
-  border: 2px solid #d46655;
+  border: 2px solid var(--jz-accent);
   background: var(--surface);
   border-radius: 8px;
 }
@@ -582,7 +582,7 @@
   top: 50%;
   right: -55px;
   width: 55px;
-  border-top: 3px solid #d46655;
+  border-top: 3px solid var(--jz-accent);
   content: "";
 }
 
@@ -594,15 +594,15 @@
   transform: rotate(-13deg);
 }
 
-.jzm7-side-config-box .jzm7-binding-name {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .jzm7-side-config-box select {
   width: 100%;
+}
+
+.jzm7-side-config-extra {
+  display: grid;
+  align-content: center;
+  gap: 10px;
+  min-height: 42px;
 }
 
 .jzm7-side-config-box .jzm7-button {
@@ -636,18 +636,6 @@
 
 .jzm7-binding-row:first-child {
   border-top: 0;
-}
-
-.jzm7-binding-name {
-  display: grid;
-  gap: 3px;
-}
-
-.jzm7-binding-name small {
-  overflow: hidden;
-  color: var(--text-tertiary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .jzm7-loop {

@@ -52,10 +52,6 @@ function bindingOption(binding: ButtonBinding): string {
   return "custom";
 }
 
-function bindingAction(binding: ButtonBinding): string {
-  return ACTION_BY_CODE.get(binding.code.toUpperCase())?.label ?? binding.title;
-}
-
 function newMacro(): MouseMacro {
   return {
     id: String(Date.now()),
@@ -82,7 +78,7 @@ export function Jzm7Page({
   const [state, setState] = useState<MouseState | null>(null);
   const [savedState, setSavedState] = useState<MouseState | null>(null);
   const [device, setDevice] = useState<MouseDeviceStatus>(EMPTY_DEVICE);
-  const [tab, setTab] = useState<Tab>("performance");
+  const [tab, setTab] = useState<Tab>(TABS[0].id);
   const [busy, setBusy] = useState(false);
   const [selectedMacroId, setSelectedMacroId] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
@@ -399,7 +395,6 @@ export function Jzm7Page({
                 onClick={() => selectProfile(profile)}
                 disabled={busy}
               >
-                <span>{profile.id.padStart(2, "0")}</span>
                 <strong>{profile.name}</strong>
               </button>
             ))}
@@ -826,7 +821,7 @@ function ButtonEditor({
   ];
   return (
     <div className="jzm7-grid">
-      <section className="jzm7-card span-2">
+      <section className="jzm7-card jzm7-side-card">
         <div className="jzm7-section-heading">
           <div>
             <h2>侧键映射</h2>
@@ -844,11 +839,8 @@ function ButtonEditor({
                 }`}
                 key={id}
               >
-                <div className="jzm7-binding-name">
-                  <span>{label}</span>
-                  <small>{bindingAction(binding)}</small>
-                </div>
                 <select
+                  aria-label={`${label}按键映射`}
                   value={
                     selected.startsWith("macro:") &&
                     !profile.macros.some(
@@ -918,34 +910,36 @@ function ButtonEditor({
                   </optgroup>
                   <option value="custom">自定义组合键</option>
                 </select>
-                {selected === "custom" && (
-                  <button
-                    className={`jzm7-button ${
-                      captureBinding === id ? "primary" : "subtle"
-                    }`}
-                    onClick={() => setCaptureBinding(id)}
-                  >
-                    {captureBinding === id
-                      ? "请按组合键"
-                      : binding.title || "录入按键"}
-                  </button>
-                )}
-                {selected.startsWith("macro:") && (
-                  <label className="jzm7-loop">
-                    循环
-                    <input
-                      type="number"
-                      min={0}
-                      max={65535}
-                      value={Number(binding.macroLoopCount) || 0}
-                      onChange={(event) =>
-                        updateBinding(id, {
-                          macroLoopCount: event.target.value,
-                        })
-                      }
-                    />
-                  </label>
-                )}
+                <div className="jzm7-side-config-extra">
+                  {selected === "custom" && (
+                    <button
+                      className={`jzm7-button ${
+                        captureBinding === id ? "primary" : "subtle"
+                      }`}
+                      onClick={() => setCaptureBinding(id)}
+                    >
+                      {captureBinding === id
+                        ? "请按组合键"
+                        : binding.title || "录入按键"}
+                    </button>
+                  )}
+                  {selected.startsWith("macro:") && (
+                    <label className="jzm7-loop">
+                      循环
+                      <input
+                        type="number"
+                        min={0}
+                        max={65535}
+                        value={Number(binding.macroLoopCount) || 0}
+                        onChange={(event) =>
+                          updateBinding(id, {
+                            macroLoopCount: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
               </div>
             );
           })}
