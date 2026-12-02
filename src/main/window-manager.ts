@@ -7,6 +7,9 @@ export class WindowManager {
 
   constructor(
     private readonly preloadPath = join(__dirname, "../preload/index.cjs"),
+    private readonly onLoadError: (error: unknown) => void = (error) => {
+      console.error("主窗口加载失败", error);
+    },
   ) {}
 
   createMainWindow(): BrowserWindow {
@@ -39,7 +42,12 @@ export class WindowManager {
         window.hide();
       }
     });
-    void this.loadRoute(window);
+    void this.loadRoute(window).catch((error) => {
+      this.onLoadError(error);
+      void this.showLoadError(window, error).catch((fallbackError) => {
+        this.onLoadError(fallbackError);
+      });
+    });
     return window;
   }
 
@@ -73,7 +81,10 @@ export class WindowManager {
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event, url) => {
       const allowedPrefix = process.env.ELECTRON_RENDERER_URL ?? "toolbox://app/";
-      if (!url.startsWith(allowedPrefix)) {
+      if (
+        !url.startsWith(allowedPrefix) &&
+        !url.startsWith("data:text/html")
+      ) {
         event.preventDefault();
       }
     });
@@ -85,5 +96,23 @@ export class WindowManager {
       return;
     }
     await window.loadURL("toolbox://app/index.html");
+  }
+
+  async showLoadError(window: BrowserWindow, error: unknown): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error);
+    const escaped = message
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+    const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+      <style>
+        body{margin:0;display:grid;min-height:100vh;place-items:center;background:#f4f6f2;color:#1f2a24;font:14px system-ui}
+        main{max-width:620px;padding:28px;border:1px solid #cbd5ce;border-radius:14px;background:#fff}
+        h1{margin:0 0 12px;font-size:20px}p{margin:0;color:#5b685f;white-space:pre-wrap}
+      </style>
+      <main><h1>主窗口加载失败</h1><p>${escaped}</p></main></html>`;
+    await window.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(html)}`);
+    if (!window.isDestroyed()) window.show();
   }
 }

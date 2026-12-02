@@ -12,7 +12,10 @@ import {
   DEFAULT_BATTERY_SETTINGS,
   sanitizeBatterySettings,
 } from "../main/settings";
-import { migrateDevices } from "../main/store";
+import {
+  migrateDevices,
+  sanitizeStoredDevices,
+} from "../main/store";
 import { frameToReading } from "../main/hid/scale";
 import {
   batteryReadingDetails,
@@ -136,5 +139,54 @@ describe("Battery Hub integration", () => {
     expect(migrated["13979:1268:DG20250623"].lastReading).toBeUndefined();
     expect(migrated["13979:1268:DG20250623"].history).toBeUndefined();
     expect(migrated["13979:1268:DG20250623"].lastError).toBeUndefined();
+  });
+
+  it("sanitizes damaged stored devices without dropping valid cards", () => {
+    const devices = sanitizeStoredDevices({
+      broken: {
+        id: "broken",
+        product: 42,
+        driverId: null,
+        links: "not-an-array",
+        history: [{ t: "bad", c: 500, ch: 2 }],
+      },
+      valid: {
+        id: "valid",
+        product: "Keyboard",
+        manufacturer: "Test",
+        driverId: "system",
+        profile: {
+          usagePage: 0xff00,
+          reportKind: "feature",
+          reportId: 1,
+          readLength: 8,
+          trigger: null,
+          byteOffset: 99,
+          scaleMin: 0,
+          scaleMax: 100,
+        },
+        hidden: true,
+        alertThreshold: 33,
+        lastReading: { capacity: 61, charging: null },
+        history: [{ t: 1, c: 61, ch: 0 }],
+        links: [{ id: "bt:valid", driverId: "system", profile: null }],
+      },
+    });
+
+    expect(Object.keys(devices)).toEqual(["broken", "valid"]);
+    expect(devices.broken).toMatchObject({
+      product: "未知设备",
+      driverId: "generic",
+      links: [],
+      history: [],
+    });
+    expect(devices.valid).toMatchObject({
+      product: "Keyboard",
+      hidden: true,
+      alertThreshold: 35,
+      lastReading: { capacity: 61, charging: null },
+      links: [{ id: "bt:valid", driverId: "system" }],
+    });
+    expect(devices.valid.profile?.byteOffset).toBe(7);
   });
 });

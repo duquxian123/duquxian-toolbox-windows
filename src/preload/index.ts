@@ -25,6 +25,10 @@ const api: CoreToolboxApi = {
     ipcRenderer.invoke("toolbox:get-bootstrap"),
   updateSettings: (patch: Partial<CoreSettings>): Promise<CoreSettings> =>
     ipcRenderer.invoke("settings:update", patch),
+  retryPlugin: (pluginId: string): Promise<PluginRuntimeInfo[]> => {
+    assertPluginPart(pluginId, "插件 ID");
+    return ipcRenderer.invoke("toolbox:retry-plugin", { id: pluginId });
+  },
   quit: () => ipcRenderer.invoke("app:quit"),
   getLogs: () => ipcRenderer.invoke("toolbox:get-logs"),
   reportLog: (level, message, data) =>

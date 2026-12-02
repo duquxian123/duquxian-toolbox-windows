@@ -1,7 +1,10 @@
 {
   "name": "duquxian-toolbox-windows",
-  "version": "1.2.11",
+  "version": "1.3.0",
   "private": true,
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "description": "本地优先的 Windows 个人工具箱应用",
   "main": "./out/main/index.js",
   "author": {
@@ -18,7 +21,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "npm run build && playwright test",
     "test:plugin-isolation": "node scripts/test-plugin-isolation.mjs",
     "package:dir": "npm run build && electron-builder --dir --win --x64 && node scripts/apply-exe-icon.mjs",
     "package": "npm run build && electron-builder --win portable --x64"

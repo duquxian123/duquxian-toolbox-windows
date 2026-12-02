@@ -27,6 +27,7 @@ export interface AppLogSnapshot {
 export interface CoreToolboxApi {
   getBootstrap(): Promise<AppBootstrap>;
   updateSettings(patch: Partial<CoreSettings>): Promise<CoreSettings>;
+  retryPlugin(pluginId: string): Promise<PluginRuntimeInfo[]>;
   quit(): Promise<void>;
   getLogs(): Promise<AppLogSnapshot>;
   reportLog(level: LogLevel, message: string, data?: unknown): Promise<void>;

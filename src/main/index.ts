@@ -5,12 +5,13 @@ import type { CoreSettings, LogLevel } from "../shared/types";
 import type { PluginMeta } from "../shared/plugin";
 import { errorMessage } from "./fs-utils";
 import { IpcBus } from "./ipc-bus";
+import { resolveLoginItemSettings } from "./login-item";
 import {
   createLogger,
   readLogSnapshot,
   type Logger,
 } from "./logger";
-import { removeOrphanPluginData } from "./plugin/cleanup";
+import { quarantineOrphanPluginData } from "./plugin/cleanup";
 import {
   pluginChannel,
 } from "./plugin/namespace";
@@ -33,6 +34,8 @@ if (process.env.TOOLBOX_TEST_USER_DATA) {
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
   app.quit();
+} else {
+  registerApplicationLifecycle();
 }
 
 let settings: SettingsService;
@@ -45,46 +48,55 @@ let quitting = false;
 let shutdownPromise: Promise<void> | null = null;
 let shutdownComplete = false;
 
-app.on("second-instance", () => {
-  logger?.info("检测到第二实例，显示主窗口");
-  void windows?.showMain();
-});
+function registerApplicationLifecycle(): void {
+  app.on("second-instance", () => {
+    logger?.info("检测到第二实例，显示主窗口");
+    void windows?.showMain();
+  });
 
-app.on("window-all-closed", () => {
-  // The tray keeps the application alive.
-});
+  app.on("window-all-closed", () => {
+    // The tray keeps the application alive.
+  });
 
-app.on("activate", () => {
-  logger?.info("应用被重新激活");
-  void windows?.showMain();
-});
+  app.on("activate", () => {
+    logger?.info("应用被重新激活");
+    void windows?.showMain();
+  });
 
-app.on("before-quit", (event) => {
-  if (shutdownComplete) {
-    return;
-  }
-  event.preventDefault();
-  if (shutdownPromise) {
-    return;
-  }
-  quitting = true;
-  windows?.prepareToQuit();
-  shutdownPromise = (async () => {
-    try {
-      await registry?.stopAll();
-    } finally {
-      await logger?.flush();
-      shutdownComplete = true;
-      app.quit();
+  app.on("before-quit", (event) => {
+    if (shutdownComplete) {
+      return;
     }
-  })();
-});
+    event.preventDefault();
+    if (shutdownPromise) {
+      return;
+    }
+    quitting = true;
+    windows?.prepareToQuit();
+    shutdownPromise = (async () => {
+      try {
+        await registry?.stopAll();
+      } finally {
+        await logger?.flush();
+        shutdownComplete = true;
+        app.quit();
+      }
+    })();
+  });
 
-app.whenReady().then(initialize).catch((error) => {
-  logger?.error("应用启动失败", { error });
-  dialog.showErrorBox("独去闲工具箱启动失败", errorMessage(error));
-  app.quit();
-});
+  app.on("will-quit", () => {
+    if (!quitting) {
+      return;
+    }
+    tray?.dispose();
+  });
+
+  app.whenReady().then(initialize).catch((error) => {
+    logger?.error("应用启动失败", { error });
+    dialog.showErrorBox("独去闲工具箱启动失败", errorMessage(error));
+    app.quit();
+  });
+}
 
 async function initialize(): Promise<void> {
   app.setAppUserModelId("com.duquxian.toolbox.app");
@@ -102,7 +114,13 @@ async function initialize(): Promise<void> {
   });
 
   settings = await SettingsService.create(appLogger.child("settings"));
-  windows = new WindowManager();
+  windows = new WindowManager(
+    join(__dirname, "../preload/index.cjs"),
+    (error) => {
+      appLogger.error("主窗口加载失败", { error });
+      console.error("主窗口加载失败", error);
+    },
+  );
   ipcBus = new IpcBus(windows);
   tray = new TrayService(windows, quit, appLogger.child("tray"));
   installToolboxProtocol({
@@ -123,7 +141,7 @@ async function initialize(): Promise<void> {
   );
 
   registerCoreIpc();
-  await removeOrphanPluginData(
+  await quarantineOrphanPluginData(
     join(userDataPath, "plugins"),
     registry.knownIds,
     appLogger.child("cleanup"),
@@ -271,6 +289,17 @@ function registerCoreIpc(): void {
   );
 
   ipcBus.handle(
+    "toolbox:retry-plugin",
+    async (payload) => {
+      const id = (payload as { id?: unknown } | null)?.id;
+      if (typeof id !== "string" || !id) {
+        throw new Error("插件 ID 无效");
+      }
+      return registry.retry(id);
+    },
+  );
+
+  ipcBus.handle(
     "settings:update",
     async (payload) => {
       if (!payload || typeof payload !== "object") {
@@ -302,22 +331,14 @@ function quit(): void {
 }
 
 function applyLoginItem(openAtLogin: boolean): void {
-  const options: Electron.Settings = {
-    openAtLogin,
-    path: process.execPath,
-  };
-  if (!app.isPackaged) {
-    options.args = [app.getAppPath()];
-  }
+  const options = resolveLoginItemSettings(openAtLogin, {
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    appPath: app.getAppPath(),
+    portableExecutableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+  });
   app.setLoginItemSettings(options);
 }
-
-app.on("will-quit", () => {
-  if (!quitting) {
-    return;
-  }
-  tray?.dispose();
-});
 
 function writeLog(
   target: Logger | null | undefined,

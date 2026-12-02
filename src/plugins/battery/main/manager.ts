@@ -53,6 +53,8 @@ export class BatteryManager {
   private timer: NodeJS.Timeout | null = null;
   private polling = false;
   private holds = 0;
+  private stopped = false;
+  private activePoll: Promise<void> | null = null;
   private liveCache: BatteryLiveDevice[] | null = null;
   private logicalCache: BatteryLogicalDevice[] = [];
   private liveCacheAt = 0;
@@ -76,6 +78,7 @@ export class BatteryManager {
   }
 
   async start(): Promise<void> {
+    this.stopped = false;
     this.schedulePolling();
     await this.safePoll();
   }
@@ -94,14 +97,16 @@ export class BatteryManager {
 
   async stop(): Promise<void> {
     this.logger.info("电量轮询正在停止");
+    this.stopped = true;
     this.stopTimer();
+    await this.activePoll?.catch(() => undefined);
     stopAllBatteryMonitors();
     stopSystemBatteryWatcher();
     this.hid.stop();
   }
 
   async pollNow(): Promise<void> {
-    await this.pollOnce({ force: true });
+    await this.pollOnce({ force: true, wait: true });
   }
 
   async listCandidates(): Promise<BatteryLiveDevice[]> {
@@ -121,8 +126,8 @@ export class BatteryManager {
     });
   }
 
-  updateSettings(patch: Partial<BatterySettings>): BatterySettings {
-    const settings = this.store.updateSettings(patch);
+  async updateSettings(patch: Partial<BatterySettings>): Promise<BatterySettings> {
+    const settings = await this.store.updateSettings(patch);
     if (Object.prototype.hasOwnProperty.call(patch, "pollIntervalSec")) this.restart();
     return settings;
   }
@@ -157,10 +162,23 @@ export class BatteryManager {
     }
   }
 
-  private async pollOnce(options: { force?: boolean; only?: string[] | null } = {}): Promise<void> {
-    if (this.polling || this.holds > 0) return;
+  private async pollOnce(
+    options: {
+      force?: boolean;
+      only?: string[] | null;
+      wait?: boolean;
+    } = {},
+  ): Promise<void> {
+    if (this.stopped) return;
+    if (this.polling || this.holds > 0) {
+      if (!options.wait) return;
+      while (!this.stopped && (this.polling || this.holds > 0)) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (this.stopped) return;
+    }
     this.polling = true;
-    try {
+    const operation = (async () => {
       if (options.force) {
         this.liveCache = null;
         await scanSystemBatteries();
@@ -188,8 +206,13 @@ export class BatteryManager {
         }
         await this.pollDevice(id, card, live);
       }
+    })();
+    this.activePoll = operation;
+    try {
+      await operation;
     } finally {
       this.polling = false;
+      this.activePoll = null;
     }
   }
 

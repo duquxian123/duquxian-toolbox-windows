@@ -2,6 +2,7 @@ import { atomicJsonWrite } from "./fs-utils";
 
 export class JsonWriteQueue {
   private chain: Promise<void> = Promise.resolve();
+  private accumulatedError: unknown = null;
 
   constructor(
     private readonly filePath: string,
@@ -9,13 +10,29 @@ export class JsonWriteQueue {
   ) {}
 
   enqueue(value: unknown): Promise<void> {
-    this.chain = this.chain
-      .then(() => atomicJsonWrite(this.filePath, value))
-      .catch(this.onError);
-    return this.chain;
+    const snapshot = structuredClone(value);
+    const operation = this.chain.then(() =>
+      atomicJsonWrite(this.filePath, snapshot)
+    );
+    this.chain = operation.catch((error) => {
+      if (this.accumulatedError === null) {
+        this.accumulatedError = error;
+      }
+      try {
+        this.onError(error);
+      } catch (reportError) {
+        console.error("JSON 写入错误回调失败", reportError);
+      }
+    });
+    return operation;
   }
 
-  flush(): Promise<void> {
-    return this.chain;
+  async flush(): Promise<void> {
+    await this.chain;
+    if (this.accumulatedError !== null) {
+      const error = this.accumulatedError;
+      this.accumulatedError = null;
+      throw error;
+    }
   }
 }

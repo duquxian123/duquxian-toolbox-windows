@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
+import {
+  Button,
+  Card,
+  EmptyState,
+  PageHeader,
+} from "@renderer/ui";
 import type {
   OrganizerDirectoryKind,
   OrganizerExecuteResult,
@@ -106,22 +112,20 @@ export function OrganizerPage({
 
   return (
     <div className="page-stack organizer-page">
-      <header className="page-heading">
-        <div>
-          <h1>媒体整理</h1>
-          <p>按拍摄时间把照片和视频移动到输出文件夹的年份子目录，并重命名为年月日。</p>
-        </div>
-        <div className="heading-actions">
-          <button
-            className="action primary"
+      <PageHeader
+        title="媒体整理"
+        description="按拍摄时间把照片和视频移动到输出文件夹的年份子目录，并重命名为年月日。"
+        actions={
+          <Button
+            variant="primary"
             disabled={!canScan}
             onClick={() => void scan()}
           >
             <Icon name="search" size={16} />
             {phase === "scanning" ? "正在扫描…" : "生成预览"}
-          </button>
-        </div>
-      </header>
+          </Button>
+        }
+      />
 
       <div className="organizer-folders">
         <FolderCard
@@ -194,8 +198,9 @@ export function OrganizerPage({
                 <p className="organizer-warning">
                   确认后文件将被移动到输出文件夹，此操作不可撤销。
                 </p>
-                <button
-                  className="action primary large"
+                <Button
+                  variant="primary"
+                  size="lg"
                   disabled={busy}
                   onClick={() => void execute()}
                 >
@@ -203,9 +208,16 @@ export function OrganizerPage({
                   {phase === "executing"
                     ? "正在整理…"
                     : `确认整理（移动 ${plan.items.length} 个文件）`}
-                </button>
+                </Button>
               </div>
             </>
+          )}
+          {plan.items.length === 0 && (
+            <EmptyState
+              icon={<Icon name="folder-media" size={28} />}
+              title="没有可整理的媒体"
+              description="源文件夹中没有受支持的照片或视频。"
+            />
           )}
         </section>
       )}
@@ -252,7 +264,7 @@ function FolderCard({
   onChoose: () => void;
 }) {
   return (
-    <div className="organizer-folder">
+    <Card as="div" className="organizer-folder">
       <span className="quick-icon">
         <Icon name={icon} />
       </span>
@@ -260,10 +272,10 @@ function FolderCard({
         <strong>{label}</strong>
         <small title={path}>{path || hint}</small>
       </span>
-      <button className="action secondary" onClick={onChoose}>
+      <Button variant="secondary" onClick={onChoose}>
         选择
-      </button>
-    </div>
+      </Button>
+    </Card>
   );
 }
 

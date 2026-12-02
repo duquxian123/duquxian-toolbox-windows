@@ -1,4 +1,9 @@
 import { useEffect, useState } from "react";
+import {
+  Button,
+  EmptyState,
+  PageHeader,
+} from "@renderer/ui";
 import type { BatteryLiveDevice } from "../shared/types";
 import { Icon } from "./icons";
 import type { Notify } from "../../../renderer/src/plugin/types";
@@ -61,18 +66,18 @@ export function DiscoverView({
 
   return (
     <div className="battery-page-stack">
-      <header className="battery-heading">
-        <div>
-          <h1>添加设备</h1>
-          <p>选择已识别设备直接添加；其他设备可以通过校准读取电量。</p>
-        </div>
-        <div className="heading-actions">
-          <button className="action ghost" onClick={onBack}>返回设备</button>
-          <button className="action secondary" disabled={loading} onClick={() => void scan()}>
+      <PageHeader
+        title="添加设备"
+        description="选择已识别设备直接添加；其他设备可以通过校准读取电量。"
+        actions={
+          <>
+          <Button variant="ghost" onClick={onBack}>返回设备</Button>
+          <Button variant="secondary" disabled={loading} onClick={() => void scan()}>
             <Icon name="repeat" size={15} /> {loading ? "扫描中…" : "重新扫描"}
-          </button>
-        </div>
-      </header>
+          </Button>
+          </>
+        }
+      />
       {loading ? (
         <div className="battery-empty"><span className="battery-spinner" /><strong>正在扫描外设</strong></div>
       ) : candidates.length ? (
@@ -85,22 +90,22 @@ export function DiscoverView({
                 <p>{device.manufacturer || "未知厂商"} · {device.channelCount} 个 HID 通道</p>
               </div>
               {device.suggestedDriver ? <span className="battery-supported">已支持</span> : <span className="battery-generic">可校准</span>}
-              <button
-                className="action primary"
+              <Button
+                variant="primary"
                 disabled={busyId === device.id}
                 onClick={() => void add(device)}
               >
                 {device.suggestedDriver ? "添加" : "开始设置"}
-              </button>
+              </Button>
             </div>
           ))}
         </div>
       ) : (
-        <div className="battery-empty">
-          <span><Icon name="search" size={30} /></span>
-          <strong>没有发现新设备</strong>
-          <p>确认接收器已连接，并打开无线设备的电源。</p>
-        </div>
+        <EmptyState
+          icon={<Icon name="search" size={30} />}
+          title="没有发现新设备"
+          description="确认接收器已连接，并打开无线设备的电源。"
+        />
       )}
     </div>
   );

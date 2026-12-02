@@ -18,11 +18,8 @@ import { DiscoverView } from "./DiscoverView";
 import { CalibrationView } from "./CalibrationView";
 import { BatterySettingsView } from "./BatterySettingsView";
 import {
-  capacityTone,
-  deviceIcon,
   displayName,
 } from "./batteryDisplay";
-import { Icon } from "./icons";
 import type { Notify } from "../../../renderer/src/plugin/types";
 import { notifyError } from "../../../renderer/src/utils";
 import { batteryApi } from "./api";
@@ -39,6 +36,9 @@ export function BatteryHubPage({
   const [settings, setSettings] = useState<BatterySettings | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [calibrationDevice, setCalibrationDevice] = useState<BatteryLiveDevice | null>(null);
+  const [calibrationOrigin, setCalibrationOrigin] = useState<"discover" | "detail">(
+    "discover",
+  );
   const [editor, setEditor] = useState<DeviceEditorState | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -141,10 +141,16 @@ export function BatteryHubPage({
   };
 
   const moveDevice = async (id: string, direction: -1 | 1) => {
-    const ids = visibleDevices.map((device) => device.id);
+    const ids = Object.values(devices)
+      .sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9))
+      .map((device) => device.id);
+    const visibleIds = visibleDevices.map((device) => device.id);
+    const visibleIndex = visibleIds.indexOf(id);
+    const targetVisibleId = visibleIds[visibleIndex + direction];
+    if (visibleIndex < 0 || !targetVisibleId) return;
     const index = ids.indexOf(id);
-    const target = index + direction;
-    if (index < 0 || target < 0 || target >= ids.length) return;
+    const target = ids.indexOf(targetVisibleId);
+    if (index < 0 || target < 0) return;
     [ids[index], ids[target]] = [ids[target], ids[index]];
     try {
       await batteryApi.reorderDevices(ids);
@@ -156,40 +162,6 @@ export function BatteryHubPage({
 
   return (
     <div className="battery-hub">
-      <aside className="battery-nav">
-        <div className="battery-nav-main">
-          <div className="battery-device-nav">
-            <button
-              className={`battery-device-link ${view === "devices" ? "selected" : ""}`}
-              onClick={() => showDevices()}
-            >
-              全部设备 <small>{Object.keys(devices).length}</small>
-            </button>
-            {visibleDevices.map((device) => (
-              <button
-                key={device.id}
-                className={`battery-device-link ${selectedId === device.id && view === "detail" ? "selected" : ""}`}
-                onClick={() => openDevice(device.id)}
-              >
-                <span className="battery-device-link-name">
-                  <span className="battery-device-mini-icon">
-                    {device.customIcon || <Icon name={deviceIcon(device)} size={14} />}
-                  </span>
-                  <span>{displayName(device)}</span>
-                </span>
-                <small className={capacityTone(device)}>
-                  {device.online === false
-                    ? "离线"
-                    : typeof device.lastReading?.capacity === "number"
-                      ? `${device.lastReading.capacity}%`
-                      : "…"}
-                </small>
-              </button>
-            ))}
-          </div>
-        </div>
-      </aside>
-
       <section className="battery-content">
         {(view === "devices" || view === "detail") && (
           <DevicesView
@@ -215,6 +187,7 @@ export function BatteryHubPage({
               value: kind === "name" ? displayName(device) : device.customIcon ?? "",
             })}
             onRecalibrate={(device) => {
+              setCalibrationOrigin("detail");
               setCalibrationDevice({
                 id: device.id,
                 product: device.product,
@@ -235,6 +208,7 @@ export function BatteryHubPage({
               setView("devices");
             }}
             onCalibrate={(device) => {
+              setCalibrationOrigin("discover");
               setCalibrationDevice(device);
               setView("calibrate");
             }}
@@ -245,9 +219,10 @@ export function BatteryHubPage({
           <CalibrationView
             device={calibrationDevice}
             notify={notify}
-            onCancel={() => setView("discover")}
+            onCancel={() => setView(calibrationOrigin)}
             onSaved={async () => {
               await loadDevices();
+              setSelectedId(null);
               setCalibrationDevice(null);
               setView("devices");
             }}

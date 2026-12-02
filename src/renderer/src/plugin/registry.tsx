@@ -34,6 +34,12 @@ export function loadPluginModules(): Promise<void> {
             return loaded.default;
           } catch (error) {
             pluginLoadErrors.set(id, errorMessage(error));
+            void window.toolbox
+              .reportLog("error", `插件 ${id} 渲染入口加载失败`, {
+                pluginId: id,
+                error: errorMessage(error),
+              })
+              .catch(() => undefined);
             console.error(`插件 ${id} 渲染入口加载失败`, error);
             return null;
           }

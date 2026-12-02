@@ -34,9 +34,18 @@ test("launches the shell and opens core settings", async () => {
     const headerActionsBox = await page
       .locator(".jzm7-page-header .jzm7-actions")
       .boundingBox();
+    const pageHeaderBox = await page
+      .locator(".jzm7-page-header")
+      .boundingBox();
+    const titleBox = await page
+      .getByRole("heading", { name: "JZM7 鼠标驱动" })
+      .boundingBox();
     const batteryBox = await page.locator(".jzm7-battery-pill").boundingBox();
     expect(headerActionsBox).not.toBeNull();
+    expect(pageHeaderBox).not.toBeNull();
+    expect(titleBox).not.toBeNull();
     expect(batteryBox).not.toBeNull();
+    expect(Math.abs(titleBox!.x - pageHeaderBox!.x)).toBeLessThan(2);
     expect(
       Math.abs(
         headerActionsBox!.y +
@@ -73,7 +82,26 @@ test("launches the shell and opens core settings", async () => {
     await dpiLevels.nth(nextDpiIndex).click();
     await expect(dpiLevels.nth(nextDpiIndex)).toHaveClass(/active/);
     await expect(page.getByRole("button", { name: "取消修改" })).toBeVisible();
-    await dpiLevels.nth(initialDpiIndex).click();
+
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message()).toContain("未保存修改");
+      await dialog.dismiss();
+    });
+    await page.getByRole("button", { name: "Battery Hub", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "JZM7 鼠标驱动" }),
+    ).toBeVisible();
+
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message()).toContain("未保存修改");
+      await dialog.accept();
+    });
+    await page.getByRole("button", { name: "Battery Hub", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "设备" })).toBeVisible();
+    await page.getByRole("button", { name: "JZM7鼠标驱动" }).click();
+    await expect(
+      page.getByRole("heading", { name: "JZM7 鼠标驱动" }),
+    ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "取消修改" }),
     ).toHaveCount(0);
@@ -201,6 +229,42 @@ test("launches the shell and opens core settings", async () => {
       .toContain("应用启动");
     await page.getByRole("button", { name: "关闭" }).click();
     await expect(page.getByRole("heading", { name: "运行日志" })).toHaveCount(0);
+  } finally {
+    await electronApp.close();
+    await rm(userData, { recursive: true, force: true });
+  }
+});
+
+test("keeps every plugin inside the narrow window", async () => {
+  const userData = await mkdtemp(join(tmpdir(), "toolbox-shell-narrow-e2e-"));
+  const electronApp = await electron.launch({
+    args: [resolve(".")],
+    env: {
+      ...process.env,
+      ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
+      TOOLBOX_TEST_USER_DATA: userData,
+      TOOLBOX_DISABLE_BATTERY_MIGRATION: "1",
+    },
+  });
+
+  try {
+    const page = await electronApp.firstWindow();
+    await page.setViewportSize({ width: 847, height: 768 });
+    for (const [button, heading] of [
+      ["Battery Hub", "设备"],
+      ["JZM7鼠标驱动", "JZM7 鼠标驱动"],
+      ["媒体整理", "媒体整理"],
+    ]) {
+      await page.getByRole("button", { name: button, exact: true }).click();
+      await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+      await expect
+        .poll(() =>
+          page.locator(".page-content").evaluate(
+            (element) => element.scrollWidth - element.clientWidth,
+          ),
+        )
+        .toBeLessThanOrEqual(1);
+    }
   } finally {
     await electronApp.close();
     await rm(userData, { recursive: true, force: true });

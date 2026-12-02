@@ -5,6 +5,7 @@ export type Notify = (message: string, type?: NoticeType) => void;
 
 export interface PluginPageProps {
   notify: Notify;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export interface PluginRendererModule {

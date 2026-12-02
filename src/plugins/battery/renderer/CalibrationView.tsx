@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button, PageHeader } from "@renderer/ui";
 import type { BatteryCalibrationFrame, BatteryLiveDevice } from "../shared/types";
 import type { Notify } from "../../../renderer/src/plugin/types";
 import { notifyError } from "../../../renderer/src/utils";
@@ -79,13 +80,15 @@ export function CalibrationView({
 
   return (
     <div className="battery-page-stack">
-      <header className="battery-heading">
-        <div>
-          <h1>设置 {device.product}</h1>
-          <p>扫描期间关闭再打开设备，通常能捕获只在开机时发送的电量报文。</p>
-        </div>
-        <button className="action ghost" onClick={onCancel}>返回</button>
-      </header>
+      <PageHeader
+        title={`设置 ${device.product}`}
+        description="扫描期间关闭再打开设备，通常能捕获只在开机时发送的电量报文。"
+        actions={
+          <Button variant="ghost" onClick={onCancel}>
+            返回
+          </Button>
+        }
+      />
 
       <section className="battery-panel battery-calibration-step">
         <strong>1. 扫描设备</strong>
@@ -97,9 +100,9 @@ export function CalibrationView({
             <div><i style={{ width: `${((30 - remaining) / 30) * 100}%` }} /></div>
           </div>
         ) : (
-          <button className="action primary" onClick={() => void scan()}>
+          <Button variant="primary" onClick={() => void scan()}>
             {frames.length ? "重新扫描" : "开始扫描"}
-          </button>
+          </Button>
         )}
       </section>
 
@@ -109,7 +112,10 @@ export function CalibrationView({
           <p>每行是一条设备报文。点击最像当前电量、通常为 0 到 100 的数字。</p>
           <div className="battery-frames">
             {frames.map((frame, frameIndex) => (
-              <div className="battery-frame" key={`${frame.reportId}-${frame.hex}`}>
+              <div
+                className="battery-frame"
+                key={`${frame.usagePage}-${frame.usage}-${frame.reportKind}-${frame.reportId}-${frame.hex}`}
+              >
                 <div>通道 0x{frame.usagePage.toString(16)} · {frame.reportKind} report {frame.reportId} · 出现 {frame.count} 次</div>
                 <div className="battery-bytes">
                   {frame.bytes.map((byte, byteIndex) => (
@@ -146,9 +152,9 @@ export function CalibrationView({
               <span>%</span>
             </label>
           )}
-          <button className="action primary" disabled={saving} onClick={() => void save()}>
+          <Button variant="primary" disabled={saving} onClick={() => void save()}>
             {saving ? "保存中…" : "保存并添加"}
-          </button>
+          </Button>
         </section>
       )}
     </div>

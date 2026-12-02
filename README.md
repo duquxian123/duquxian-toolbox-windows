@@ -11,7 +11,7 @@ Windows 本地工具箱，使用 Electron + React + TypeScript。
 
 ## 运行
 
-需要 Node.js 20 或更高版本。
+需要 Node.js `^20.19.0` 或 `>=22.12.0`。
 
 ```powershell
 npm install
@@ -24,6 +24,7 @@ npm run dev
 npm run typecheck
 npm test
 npm run test:e2e
+npm run test:plugin-isolation
 ```
 
 ## 打包

@@ -5,6 +5,7 @@ import {
   cp,
   mkdir,
   mkdtemp,
+  readFile,
   readdir,
   realpath,
   rm,
@@ -46,6 +47,12 @@ const scenarios = [
     name: "renderer page failure",
     fixture: "page-failure",
     navTitle: "故障插件",
+  },
+  {
+    name: "retry failed main plugin",
+    fixture: "retry-failure",
+    navTitle: "可重试插件",
+    retryPlugin: true,
   },
 ];
 
@@ -92,12 +99,42 @@ async function addFixture(project, kind) {
   await mkdir(join(pluginRoot, "renderer"), { recursive: true });
   await writeFile(
     join(pluginRoot, "plugin.ts"),
-    'export const meta = { id: "broken-ui", order: 99, navTitle: "故障插件" };\n',
+    `export const meta = { id: "broken-ui", order: 99, navTitle: "${
+      kind === "retry-failure" ? "可重试插件" : "故障插件"
+    }" };\n`,
   );
   await writeFile(
     join(pluginRoot, "main", "index.ts"),
     "export default { setup() {} };\n",
   );
+  if (kind === "retry-failure") {
+    await writeFile(
+      join(pluginRoot, "main", "index.ts"),
+      [
+        "let starts = 0;",
+        "export default {",
+        "  setup() {},",
+        "  start() {",
+        "    starts += 1;",
+        '    if (starts === 1) throw new Error("首次启动失败");',
+        "  },",
+        "};",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(
+      join(pluginRoot, "renderer", "index.tsx"),
+      [
+        "export default {",
+        '  id: "broken-ui",',
+        "  Icon: () => null,",
+        "  Page() { return null; },",
+        "};",
+        "",
+      ].join("\n"),
+    );
+    return;
+  }
   if (kind === "load-failure") {
     await writeFile(
       join(pluginRoot, "renderer", "index.tsx"),
@@ -145,6 +182,24 @@ async function verifyShell(project, scenario) {
     await expect(page.locator(".sidebar")).toBeVisible();
     if (scenario.removePlugin) {
       await expect.poll(() => exists(marker)).toBe(false);
+      const quarantine = await readdir(
+        join(userData, "plugins-quarantine"),
+      );
+      const preserved = quarantine.find((entry) =>
+        entry.startsWith(`${scenario.removePlugin}-`),
+      );
+      expect(preserved).toBeTruthy();
+      expect(
+        await readFile(
+          join(
+            userData,
+            "plugins-quarantine",
+            preserved,
+            "marker.txt",
+          ),
+          "utf8",
+        ),
+      ).toBe("keep-or-delete");
     } else {
       expect(await exists(marker)).toBe(true);
     }
@@ -155,6 +210,10 @@ async function verifyShell(project, scenario) {
       }).click();
       await expect(page.locator(".plugin-error-card")).toBeVisible();
       await expect(page.getByText("重试", { exact: true })).toBeVisible();
+      if (scenario.retryPlugin) {
+        await page.getByRole("button", { name: "重试", exact: true }).click();
+        await expect(page.locator(".plugin-error-card")).toHaveCount(0);
+      }
     }
     await page.getByRole("button", {
       name: "系统设置",

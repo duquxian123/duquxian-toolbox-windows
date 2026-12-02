@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import type { PluginRuntimeInfo } from "@shared/plugin";
 import type { CoreSettings } from "@shared/types";
 import { Icon } from "./components/Icon";
@@ -21,12 +21,63 @@ export function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [loading, setLoading] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
+  const [activePageDirty, setActivePageDirty] = useState(false);
+  const [retryingPlugin, setRetryingPlugin] = useState<string | null>(null);
 
   const notify = useCallback(
     (message: string, type: Notice["type"] = "success") => {
       setNotice({ id: Date.now(), message, type });
     },
     [],
+  );
+
+  const requestNavigation = useCallback(
+    (nextSection: string) => {
+      if (nextSection === activeId) {
+        return;
+      }
+      if (
+        activePageDirty &&
+        !window.confirm("当前有未保存修改，离开将丢失。确定继续吗？")
+      ) {
+        return;
+      }
+      setActivePageDirty(false);
+      setActiveId(nextSection || null);
+    },
+    [activeId, activePageDirty],
+  );
+
+  const retryPlugin = useCallback(
+    async (pluginId: string) => {
+      setRetryingPlugin(pluginId);
+      setRuntimePlugins((current) =>
+        current.map((plugin) =>
+          plugin.id === pluginId
+            ? { ...plugin, state: "loading", error: undefined }
+            : plugin,
+        ),
+      );
+      try {
+        setRuntimePlugins(await window.toolbox.retryPlugin(pluginId));
+      } catch (error) {
+        notifyError(notify, error);
+        setRuntimePlugins((current) =>
+          current.map((plugin) =>
+            plugin.id === pluginId
+              ? {
+                  ...plugin,
+                  state: "failed",
+                  error: errorMessage(error),
+                }
+              : plugin,
+          ),
+        );
+      } finally {
+        setRetryingPlugin(null);
+      }
+    },
+    [notify],
   );
 
   useEffect(() => {
@@ -64,15 +115,14 @@ export function App() {
 
   useEffect(() => {
     return window.toolbox.onNavigate((nextSection) => {
-      if (nextSection === "settings") {
-        setActiveId("settings");
-        return;
-      }
-      if (runtimePlugins.some((plugin) => plugin.id === nextSection)) {
-        setActiveId(nextSection);
+      if (
+        nextSection === "settings" ||
+        runtimePlugins.some((plugin) => plugin.id === nextSection)
+      ) {
+        requestNavigation(nextSection);
       }
     });
-  }, [runtimePlugins]);
+  }, [requestNavigation, runtimePlugins]);
 
   useEffect(() => {
     if (!settings) {
@@ -143,7 +193,7 @@ export function App() {
                   )
                 }
                 label={plugin.navTitle}
-                onClick={() => setActiveId(plugin.id)}
+                onClick={() => requestNavigation(plugin.id)}
               />
               );
             })}
@@ -153,19 +203,12 @@ export function App() {
               active={showingSettings}
               icon={<Icon name="settings" size={18} />}
               label="系统设置"
-              onClick={() => setActiveId("settings")}
+              onClick={() => requestNavigation("settings")}
             />
           </div>
         </aside>
 
         <main className="main-panel">
-          <header className="topbar">
-            <div className="topbar-title">
-              <span className="topbar-tool">
-                {showingSettings ? "系统设置" : (activePlugin?.navTitle ?? "独去闲工具箱")}
-              </span>
-            </div>
-          </header>
           <div className="page-content">
             {showingSettings && (
               <SettingsPage
@@ -179,7 +222,8 @@ export function App() {
               <PluginErrorCard
                 pluginId={activePlugin.id}
                 message={activeError ?? "插件初始化失败"}
-                onRetry={() => window.location.reload()}
+                onRetry={() => void retryPlugin(activePlugin.id)}
+                retrying={retryingPlugin === activePlugin.id}
               />
             )}
             {!showingSettings && activePlugin?.state === "loading" && (
@@ -192,7 +236,19 @@ export function App() {
               activePlugin?.state === "ready" &&
               ActivePage && (
                 <PluginErrorBoundary pluginId={activePlugin.id}>
-                  <ActivePage notify={notify} />
+                  <Suspense
+                    fallback={
+                      <div className="plugin-loading-card">
+                        <Icon name="spark" size={18} />
+                        <span>正在加载 {activePlugin.navTitle}…</span>
+                      </div>
+                    }
+                  >
+                    <ActivePage
+                      notify={notify}
+                      onDirtyChange={setActivePageDirty}
+                    />
+                  </Suspense>
                 </PluginErrorBoundary>
               )}
             {!showingSettings &&

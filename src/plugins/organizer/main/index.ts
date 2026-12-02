@@ -8,7 +8,10 @@ let store: OrganizerStore;
 
 export default {
   async setup(ctx) {
-    store = await OrganizerStore.create(ctx.userDataDir);
+    store = await OrganizerStore.create(
+      ctx.userDataDir,
+      ctx.log.child("store"),
+    );
 
     ctx.ipc.handle("choose-directory", async (payload) => {
       const kind = (payload as { kind?: OrganizerDirectoryKind }).kind;
@@ -29,7 +32,7 @@ export default {
         : await dialog.showOpenDialog(options);
       const chosen = result.canceled ? null : result.filePaths[0] ?? null;
       if (chosen) {
-        store.update(
+        await store.update(
           kind === "source" ? { lastSourceDir: chosen } : { lastOutputDir: chosen },
         );
       }

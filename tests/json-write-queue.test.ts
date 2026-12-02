@@ -26,4 +26,25 @@ describe("JsonWriteQueue", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("propagates write failures through enqueue and flush", async () => {
+    const root = await mkdtemp(join(tmpdir(), "toolbox-json-queue-fail-"));
+    const blockedParent = join(root, "blocked");
+    const filePath = join(blockedParent, "state.json");
+    const errors: unknown[] = [];
+    const queue = new JsonWriteQueue(filePath, (error) => {
+      errors.push(error);
+    });
+
+    try {
+      await import("node:fs/promises").then(({ writeFile }) =>
+        writeFile(blockedParent, "not a directory")
+      );
+      await expect(queue.enqueue({ value: 1 })).rejects.toThrow();
+      await expect(queue.flush()).rejects.toThrow();
+      expect(errors).toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

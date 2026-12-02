@@ -19,9 +19,12 @@
   --sidebar-ink: #26231E;
   --sidebar-muted: #756E62;
   --shadow: 0 1px 2px rgb(38 35 30 / 5%);
+  --shadow-panel: 0 8px 24px rgb(38 35 30 / 7%);
   --shadow-strong: 0 12px 32px rgb(38 35 30 / 14%);
   --radius: 10px;
-  --radius-card: 8px;
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --radius-panel: 12px;
   --font-ui: "Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", sans-serif;
   --font-display: "Segoe UI Variable Display", "Microsoft YaHei UI", sans-serif;
   --font-mono: "Cascadia Code", Consolas, monospace;
@@ -48,6 +51,7 @@
   --sidebar-ink: #EDE7DC;
   --sidebar-muted: #9A9285;
   --shadow: 0 1px 2px rgb(0 0 0 / 24%);
+  --shadow-panel: 0 8px 24px rgb(0 0 0 / 26%);
   --shadow-strong: 0 12px 28px rgb(0 0 0 / 36%);
 }
 

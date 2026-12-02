@@ -1,4 +1,9 @@
 import { useMemo, useState } from "react";
+import {
+  Button,
+  EmptyState,
+  PageHeader,
+} from "@renderer/ui";
 import type { BatteryDevice, BatterySettings } from "../shared/types";
 import { drainRatePerHour, estimateHoursLeft } from "../shared/estimate";
 import { Icon } from "./icons";
@@ -81,16 +86,20 @@ export function DevicesView({
 
   return (
     <div className="battery-page-stack">
-      <header className="battery-heading">
-        <div>
-          <h1>设备</h1>
-          <p>集中查看无线鼠标、键盘、耳机和游戏手柄的剩余电量。</p>
-        </div>
-        <button className="action secondary" disabled={busy} onClick={() => void onRefresh()}>
-          <Icon name="repeat" size={15} />
-          {busy ? "刷新中…" : "刷新"}
-        </button>
-      </header>
+      <PageHeader
+        title="设备"
+        description="集中查看无线鼠标、键盘、耳机和游戏手柄的剩余电量。"
+        actions={
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void onRefresh()}
+          >
+            <Icon name="repeat" size={15} />
+            {busy ? "刷新中…" : "刷新"}
+          </Button>
+        }
+      />
 
       {visibleDevices.length > 0 ? (
         <div className={`battery-card-grid ${settings?.density === "compact" ? "compact" : ""}`}>
@@ -109,11 +118,11 @@ export function DevicesView({
           ))}
         </div>
       ) : (
-        <div className="battery-empty">
-          <span><Icon name="battery" size={34} /></span>
-          <strong>还没有添加外设</strong>
-          <p>进入“添加设备”，连接无线外设后开始记录电量。</p>
-        </div>
+        <EmptyState
+          icon={<Icon name="battery" size={34} />}
+          title="还没有添加外设"
+          description="进入“添加设备”，连接无线外设后开始记录电量。"
+        />
       )}
 
       {hiddenCount > 0 && (
@@ -122,14 +131,14 @@ export function DevicesView({
         </button>
       )}
       <div className="battery-main-actions">
-        <button className="action secondary" onClick={onAdd}>
+        <Button variant="secondary" onClick={onAdd}>
           <Icon name="plus" size={16} />
           添加设备
-        </button>
-        <button className="action ghost" onClick={onSettings}>
+        </Button>
+        <Button variant="ghost" onClick={onSettings}>
           <Icon name="settings" size={15} />
           Battery Hub 设置
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -170,18 +179,17 @@ function DeviceCard({
   };
 
   return (
-    <article
-      className={`battery-device-card ${device.hidden ? "is-hidden" : ""}`}
-      onClick={onOpen}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") onOpen();
-      }}
-    >
+    <article className={`battery-device-card ${device.hidden ? "is-hidden" : ""}`}>
       <div className="battery-card-menu">
         <button
           title="重命名"
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              onEdit(device, "name");
+            }
+          }}
           onClick={(event) => {
             event.stopPropagation();
             onEdit(device, "name");
@@ -244,32 +252,43 @@ function DeviceCard({
         )}
       </div>
 
-      <BatteryGauge capacity={offline ? null : capacity} tone={tone} charging={charging} />
-      <div className="battery-card-title">
-        <span className="battery-card-icon">
-          {device.customIcon || <Icon name={deviceIcon(device)} size={17} />}
-        </span>
-        <div>
-          <strong>{displayName(device)}</strong>
-          <span>{device.manufacturer || "无线外设"}</span>
+      <div
+        className="battery-card-open"
+        role="button"
+        tabIndex={0}
+        aria-label={`查看 ${displayName(device)}`}
+        onClick={onOpen}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") onOpen();
+        }}
+      >
+        <BatteryGauge capacity={offline ? null : capacity} tone={tone} charging={charging} />
+        <div className="battery-card-title">
+          <span className="battery-card-icon">
+            {device.customIcon || <Icon name={deviceIcon(device)} size={17} />}
+          </span>
+          <div>
+            <strong>{displayName(device)}</strong>
+            <span>{device.manufacturer || "无线外设"}</span>
+          </div>
         </div>
-      </div>
-      <div className="battery-card-status">
-        {offline
-          ? device.lastError || "未连接"
-          : charging
-            ? "正在充电"
-            : capacity == null
-              ? "等待首次读数"
-              : hours
-                ? `约 ${formatDuration(hours)} 后耗尽`
-                : `更新于 ${timeAgo(device.lastReadingAt)}`}
-      </div>
-      {typeof capacity === "number" && !offline && (
-        <div className="battery-card-track">
-          <span className={tone} style={{ width: `${capacity}%` }} />
+        <div className="battery-card-status">
+          {offline
+            ? device.lastError || "未连接"
+            : charging
+              ? "正在充电"
+              : capacity == null
+                ? "等待首次读数"
+                : hours
+                  ? `约 ${formatDuration(hours)} 后耗尽`
+                  : `更新于 ${timeAgo(device.lastReadingAt)}`}
         </div>
-      )}
+        {typeof capacity === "number" && !offline && (
+          <div className="battery-card-track">
+            <span className={tone} style={{ width: `${capacity}%` }} />
+          </div>
+        )}
+      </div>
     </article>
   );
 }
@@ -325,13 +344,13 @@ function DeviceDetail({
         </div>
         <div className="heading-actions">
           {device.driverId === "generic" && (
-            <button className="action secondary" onClick={() => onRecalibrate(device)}>
+            <Button variant="secondary" onClick={() => onRecalibrate(device)}>
               重新校准
-            </button>
+            </Button>
           )}
-          <button className="action danger" onClick={() => void onRemove(device)}>
+          <Button variant="danger" onClick={() => void onRemove(device)}>
             移除设备
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -503,10 +522,10 @@ export function DeviceEditor({
           placeholder={isName ? "设备名称" : "输入 emoji"}
         />
         <div className="battery-dialog-actions">
-          <button type="button" className="action ghost" onClick={onClose}>取消</button>
-          <button type="submit" className="action primary" disabled={saving}>
+          <Button type="button" variant="ghost" onClick={onClose}>取消</Button>
+          <Button type="submit" variant="primary" disabled={saving}>
             {saving ? "保存中…" : "保存"}
-          </button>
+          </Button>
         </div>
       </form>
     </div>

@@ -12,6 +12,11 @@ import type {
 type MetaLoader = () => Promise<{ meta: PluginMeta }>;
 type ModuleLoader = () => Promise<{ default: PluginMainModule }>;
 
+export interface PluginLoaders {
+  metaLoaders: Record<string, MetaLoader>;
+  moduleLoaders: Record<string, ModuleLoader>;
+}
+
 interface PluginEntry {
   id: string;
   meta: PluginMeta;
@@ -20,6 +25,8 @@ interface PluginEntry {
   module?: PluginMainModule;
   handle?: PluginContextHandle;
   disposed: boolean;
+  setupStarted: boolean;
+  stopAttempted: boolean;
 }
 
 function pluginIdFromPath(path: string): string {
@@ -55,13 +62,18 @@ export class PluginRegistry {
     private readonly onStatusChanged: (
       plugins: PluginRuntimeInfo[],
     ) => void = () => {},
+    loaders?: PluginLoaders,
   ) {
-    this.metaLoaders = import.meta.glob<{ meta: PluginMeta }>(
-      "../../plugins/*/plugin.ts",
-    );
-    this.moduleLoaders = import.meta.glob<{ default: PluginMainModule }>(
-      "../../plugins/*/main/index.ts",
-    );
+    this.metaLoaders =
+      loaders?.metaLoaders ??
+      import.meta.glob<{ meta: PluginMeta }>(
+        "../../plugins/*/plugin.ts",
+      );
+    this.moduleLoaders =
+      loaders?.moduleLoaders ??
+      import.meta.glob<{ default: PluginMainModule }>(
+        "../../plugins/*/main/index.ts",
+      );
 
     const ids = new Set([
       ...Object.keys(this.metaLoaders).map(pluginIdFromPath),
@@ -74,6 +86,8 @@ export class PluginRegistry {
         meta: fallbackMeta(id),
         state: "loading",
         disposed: false,
+        setupStarted: false,
+        stopAttempted: false,
       }));
   }
 
@@ -122,15 +136,36 @@ export class PluginRegistry {
     this.stopping = true;
     await Promise.allSettled(this.pipelines);
     for (const entry of [...this.entries].reverse()) {
-      if (entry.module && entry.state === "ready") {
-        try {
-          await entry.module.stop?.();
-        } catch (error) {
-          this.fail(entry, error, false);
-        }
-      }
-      this.disposeEntry(entry);
+      await this.stopEntry(entry);
     }
+  }
+
+  async retry(id: string): Promise<PluginRuntimeInfo[]> {
+    if (this.stopping) {
+      throw new Error("应用正在退出，无法重试插件");
+    }
+    const entry = this.entries.find((candidate) => candidate.id === id);
+    if (!entry) {
+      throw new Error("插件不存在");
+    }
+    if (entry.state !== "failed") {
+      return this.statuses();
+    }
+
+    await this.stopEntry(entry);
+    entry.state = "loading";
+    entry.error = undefined;
+    entry.module = undefined;
+    entry.handle = undefined;
+    entry.disposed = false;
+    entry.setupStarted = false;
+    entry.stopAttempted = false;
+    this.emitStatus();
+
+    const pipeline = this.initializeEntry(entry);
+    this.pipelines.push(pipeline);
+    await pipeline;
+    return this.statuses();
   }
 
   private async initializeEntry(entry: PluginEntry): Promise<void> {
@@ -170,9 +205,10 @@ export class PluginRegistry {
       }
       entry.module = loadedModule.default;
       entry.handle = this.createContext(entry.meta);
+      entry.setupStarted = true;
       await entry.module.setup(entry.handle.context);
       if (this.stopping) {
-        this.disposeEntry(entry);
+        await this.stopEntry(entry);
         return;
       }
       await entry.module.start?.();
@@ -180,21 +216,21 @@ export class PluginRegistry {
       entry.error = undefined;
       this.logger.info("插件已就绪", { pluginId: entry.id });
     } catch (error) {
-      this.fail(entry, error);
+      await this.fail(entry, error);
     } finally {
       this.emitStatus();
     }
   }
 
-  private fail(
+  private async fail(
     entry: PluginEntry,
     error: unknown,
     report = true,
-  ): void {
+  ): Promise<void> {
     const message = errorMessage(error);
+    await this.stopEntry(entry);
     entry.state = "failed";
     entry.error = message;
-    this.disposeEntry(entry);
     if (report) {
       this.logger.error("插件执行失败", {
         pluginId: entry.id,
@@ -207,6 +243,25 @@ export class PluginRegistry {
         error,
       });
     }
+  }
+
+  private async stopEntry(entry: PluginEntry): Promise<void> {
+    if (
+      entry.module &&
+      entry.setupStarted &&
+      !entry.stopAttempted
+    ) {
+      entry.stopAttempted = true;
+      try {
+        await entry.module.stop?.();
+      } catch (error) {
+        this.logger.warn("插件停止失败", {
+          pluginId: entry.id,
+          error,
+        });
+      }
+    }
+    this.disposeEntry(entry);
   }
 
   private disposeEntry(entry: PluginEntry): void {

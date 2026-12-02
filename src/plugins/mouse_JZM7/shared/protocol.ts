@@ -218,6 +218,32 @@ export function encodeMacro(macro: MouseMacro): number[] {
   );
 }
 
+export function validateProfileForApply(profile: MouseProfile): string[] {
+  const errors: string[] = [];
+  const checked = new Set<string>();
+  for (const id of ["key_4", "key_5"] as const) {
+    const binding = profile.bindings[id];
+    if (!binding.code.startsWith("10")) continue;
+    const macro = profile.macros.find(
+      (candidate) =>
+        candidate.id === binding.macroId ||
+        candidate.title === binding.title,
+    );
+    if (!macro || macro.steps.length === 0 || checked.has(macro.id)) {
+      continue;
+    }
+    checked.add(macro.id);
+    if (macroAsShortcut(macro)) continue;
+    const length = encodeMacro(macro).length;
+    if (length > 255) {
+      errors.push(
+        `宏“${macro.title}”编码后为 ${length} 字节，超过设备上限 255 字节，请拆分`,
+      );
+    }
+  }
+  return errors;
+}
+
 function modifierMask(keyCode: number): number | null {
   return (
     {

@@ -5,6 +5,7 @@ import { loadPluginModules } from "./plugin/registry";
 import "./styles/base.css";
 import "./styles/shell.css";
 import "./styles/pages.css";
+import "./ui/ui.css";
 
 const root = createRoot(document.getElementById("root")!);
 

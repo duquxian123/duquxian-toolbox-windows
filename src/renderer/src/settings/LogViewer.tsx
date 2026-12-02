@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppLogSnapshot } from "@shared/types";
 import type { Notify } from "../plugin/types";
+import { Button } from "../ui";
 import { notifyError } from "../utils";
 
 export function LogViewer({
@@ -80,23 +81,23 @@ export function LogViewer({
             <p>最近 512 KB，日志只保存在本机。</p>
           </div>
           <div className="log-dialog-actions">
-            <button
-              className="action secondary"
+            <Button
+              variant="secondary"
               disabled={loading}
               onClick={() => void load()}
             >
               {loading ? "读取中…" : "刷新"}
-            </button>
-            <button
-              className="action primary"
+            </Button>
+            <Button
+              variant="primary"
               disabled={loading || copying || !snapshot?.content}
               onClick={() => void copy()}
             >
               {copying ? "复制中…" : "复制日志"}
-            </button>
-            <button className="action ghost" onClick={onClose}>
+            </Button>
+            <Button variant="ghost" onClick={onClose}>
               关闭
-            </button>
+            </Button>
           </div>
         </header>
 

@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { removeOrphanPluginData } from "../src/main/plugin/cleanup";
+import { quarantineOrphanPluginData } from "../src/main/plugin/cleanup";
 import {
   pluginChannel,
 } from "../src/main/plugin/namespace";
@@ -20,8 +20,10 @@ describe("plugin namespaces", () => {
 });
 
 describe("plugin data cleanup", () => {
-  it("deletes only orphan directories and preserves known plugin data", async () => {
-    const root = await mkdtemp(join(tmpdir(), "toolbox-plugin-cleanup-"));
+  it("moves orphan data to quarantine and keeps it recoverable", async () => {
+    const userData = await mkdtemp(join(tmpdir(), "toolbox-plugin-cleanup-"));
+    const root = join(userData, "plugins");
+    const now = Date.now();
     try {
       await mkdir(join(root, "known"), { recursive: true });
       await mkdir(join(root, "removed"), { recursive: true });
@@ -29,17 +31,26 @@ describe("plugin data cleanup", () => {
       await writeFile(join(root, "removed", "state.json"), "{}");
       await writeFile(join(root, "not-a-plugin.txt"), "keep");
 
-      await removeOrphanPluginData(root, new Set(["known"]));
+      await quarantineOrphanPluginData(root, new Set(["known"]), null, now);
 
       expect(await readFile(join(root, "known", "settings.json"), "utf8")).toBe(
         "{}",
       );
       await expect(readFile(join(root, "removed", "state.json"))).rejects.toThrow();
+      expect(
+        await readFile(
+          join(userData, "plugins-quarantine", `removed-${now}`, "state.json"),
+          "utf8",
+        ),
+      ).toBe("{}");
+      expect(await readdir(join(userData, "plugins-quarantine"))).toEqual([
+        `removed-${now}`,
+      ]);
       expect(await readFile(join(root, "not-a-plugin.txt"), "utf8")).toBe(
         "keep",
       );
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(userData, { recursive: true, force: true });
     }
   });
 });

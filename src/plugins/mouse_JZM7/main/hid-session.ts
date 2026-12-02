@@ -27,6 +27,7 @@ const trace = (...values: unknown[]) => {
 };
 
 interface OpenDevice {
+  id: string;
   path: string;
   handle: HID.HIDAsync;
 }
@@ -67,11 +68,10 @@ export function enumerate(): MouseDeviceCandidate[] {
 
 async function open(id?: string): Promise<OpenDevice> {
   const available = candidates();
-  const target = available.find((device) => !id || device.id === id) ??
-    available[0];
+  const target = id
+    ? available.find((device) => device.id === id)
+    : available[0];
   if (!target) throw new Error("未找到 JZM7 接收器，请确认鼠标和接收器已连接");
-  const existing = sessions.get(target.id);
-  if (existing) return existing;
   const raw = HID.devices().find(
     (device) =>
       device.vendorId === VENDOR_ID &&
@@ -81,9 +81,15 @@ async function open(id?: string): Promise<OpenDevice> {
       deviceId(device.path!, device.serialNumber) === target.id,
   );
   if (!raw?.path) throw new Error("JZM7 厂商 HID 通道不可用");
+  const existing = sessions.get(target.id);
+  if (existing?.path === raw.path) return existing;
+  if (existing) {
+    sessions.delete(target.id);
+    await existing.handle.close().catch(() => undefined);
+  }
   try {
     const handle = await HID.HIDAsync.open(raw.path);
-    const opened = { path: raw.path, handle };
+    const opened = { id: target.id, path: raw.path, handle };
     sessions.set(target.id, opened);
     return opened;
   } catch (error) {
@@ -105,11 +111,18 @@ function report(command: number, data: number[]): Buffer {
   return bytes;
 }
 
-async function drain(handle: HID.HIDAsync): Promise<void> {
+async function drain(device: OpenDevice): Promise<void> {
   for (let index = 0; index < 64; index += 1) {
-    const frame = await handle.read(0);
+    const frame = await device.handle.read(0);
     if (!frame?.length) return;
   }
+}
+
+async function invalidate(device: OpenDevice): Promise<void> {
+  if (sessions.get(device.id)?.handle === device.handle) {
+    sessions.delete(device.id);
+  }
+  await device.handle.close().catch(() => undefined);
 }
 
 async function readUntil(
@@ -200,66 +213,102 @@ function parseStatus(
   };
 }
 
-export async function readStatus(id?: string): Promise<MouseDeviceStatus> {
-  const candidate = candidates().find((device) => !id || device.id === id) ??
-    candidates()[0];
+async function readStatusAttempt(id?: string): Promise<MouseDeviceStatus> {
+  const available = candidates();
+  const candidate = id
+    ? available.find((device) => device.id === id)
+    : available[0];
   if (!candidate) return disconnectedStatus();
   trace("status candidate", candidate.id);
   const device = await open(candidate.id);
-  trace("status opened", device.path);
-  await drain(device.handle);
-  trace("status drained");
-  await device.handle.write(report(0x50, []));
-  trace("status query written");
-  const frame = await readUntil(
-    device.handle,
-    (bytes) => bytes[0] === INPUT_REPORT_ID && bytes[1] === 0x50,
-    4000,
-  );
-  trace("status response", frame.slice(0, 20));
-  return parseStatus(candidate, frame);
+  try {
+    trace("status opened", device.path);
+    await drain(device);
+    trace("status drained");
+    await device.handle.write(report(0x50, []));
+    trace("status query written");
+    const frame = await readUntil(
+      device.handle,
+      (bytes) => bytes[0] === INPUT_REPORT_ID && bytes[1] === 0x50,
+      4000,
+    );
+    trace("status response", frame.slice(0, 20));
+    return parseStatus(candidate, frame);
+  } catch (error) {
+    await invalidate(device);
+    throw error;
+  }
+}
+
+export async function readStatus(id?: string): Promise<MouseDeviceStatus> {
+  try {
+    return await readStatusAttempt(id);
+  } catch {
+    return readStatusAttempt(id);
+  }
+}
+
+async function applyProfileAttempt(
+  id: string,
+  profile: MouseProfile,
+): Promise<ApplyResult> {
+  const device = await open(id);
+  try {
+    await drain(device);
+    const plan = buildApplyPlan(profile);
+    for (const command of plan) {
+      await execute(device, command);
+    }
+    return {
+      message: `${profile.name} 已写入并确认`,
+      commandCount: plan.length,
+    };
+  } catch (error) {
+    await invalidate(device);
+    throw error;
+  }
 }
 
 export async function applyProfile(
   id: string,
   profile: MouseProfile,
 ): Promise<ApplyResult> {
-  const device = await open(id);
-  await drain(device.handle);
-  const plan = buildApplyPlan(profile);
-  for (const command of plan) {
-    await execute(device, command);
+  try {
+    return await applyProfileAttempt(id, profile);
+  } catch {
+    return applyProfileAttempt(id, profile);
   }
-  return {
-    message: `${profile.name} 已写入并确认`,
-    commandCount: plan.length,
-  };
 }
 
 export async function applyDiagnosticMappings(id: string): Promise<ApplyResult> {
   const device = await open(id);
-  await drain(device.handle);
-  const commands: DeviceCommand[] = [
-    {
-      type: "keymap",
-      label: "诊断：后侧按键 → F13",
-      index: 4,
-      code: [0x00, 0x68, 0x00, 0x00, 0x00],
-    },
-    {
-      type: "keymap",
-      label: "诊断：靠近滚轮按键 → F14",
-      index: 5,
-      code: [0x00, 0x69, 0x00, 0x00, 0x00],
-    },
-  ];
-  for (const command of commands) {
-    await execute(device, command);
+  try {
+    await drain(device);
+    const commands: DeviceCommand[] = [
+      {
+        type: "keymap",
+        label: "诊断：后侧按键 → F13",
+        index: 4,
+        code: [0x00, 0x68, 0x00, 0x00, 0x00],
+      },
+      {
+        type: "keymap",
+        label: "诊断：靠近滚轮按键 → F14",
+        index: 5,
+        code: [0x00, 0x69, 0x00, 0x00, 0x00],
+      },
+    ];
+    for (const command of commands) {
+      await execute(device, command);
+    }
+    return {
+      message: "诊断映射已写入",
+      commandCount: commands.length,
+    };
+  } catch (error) {
+    await invalidate(device);
+    throw error;
   }
-  return {
-    message: "诊断映射已写入",
-    commandCount: commands.length,
-  };
 }
 
 export async function shutdown(): Promise<void> {

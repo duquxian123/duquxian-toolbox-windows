@@ -89,7 +89,7 @@ export default {
     ctx.ipc.handle("list-candidates", () => manager.listCandidates());
     ctx.ipc.handle("list-devices", () => store.getDevices());
 
-    ctx.ipc.handle("add", (payload) => {
+    ctx.ipc.handle("add", async (payload) => {
       const request = payload as BatteryAddRequest;
       if (
         !request ||
@@ -113,20 +113,22 @@ export default {
         manufacturer: request.manufacturer,
         driverId: request.driverId,
       });
+      await store.flush();
       manager.restart();
       ctx.tray.refresh();
       return device;
     });
 
-    ctx.ipc.handle("remove", (payload) => {
+    ctx.ipc.handle("remove", async (payload) => {
       const id = readId(payload);
       store.removeDevice(id);
+      await store.flush();
       ctx.log.info("电量设备已移除", { deviceId: id });
       manager.restart();
       ctx.tray.refresh();
     });
 
-    ctx.ipc.handle("rename", (payload) => {
+    ctx.ipc.handle("rename", async (payload) => {
       const { id, name } = payload as { id?: unknown; name?: unknown };
       if (typeof id !== "string" || typeof name !== "string") {
         throw new Error("设备参数无效");
@@ -134,6 +136,7 @@ export default {
       const device = store.upsertDevice(id, {
         customName: name.trim().slice(0, 40) || null,
       });
+      await store.flush();
       ctx.log.info("电量设备已重命名", {
         deviceId: id,
         name: device.customName,
@@ -143,7 +146,7 @@ export default {
       return device;
     });
 
-    ctx.ipc.handle("set-icon", (payload) => {
+    ctx.ipc.handle("set-icon", async (payload) => {
       const { id, icon } = payload as { id?: unknown; icon?: unknown };
       if (typeof id !== "string") {
         throw new Error("设备参数无效");
@@ -153,16 +156,18 @@ export default {
           ? Array.from(icon).slice(0, 4).join("").trim() || null
           : null;
       const device = store.upsertDevice(id, { customIcon });
+      await store.flush();
       ctx.log.info("电量设备图标已更新", { deviceId: id });
       return device;
     });
 
-    ctx.ipc.handle("set-hidden", (payload) => {
+    ctx.ipc.handle("set-hidden", async (payload) => {
       const { id, hidden } = payload as { id?: unknown; hidden?: unknown };
       if (typeof id !== "string") {
         throw new Error("设备参数无效");
       }
       const device = store.upsertDevice(id, { hidden: !!hidden });
+      await store.flush();
       ctx.log.info("电量设备显示状态已更新", {
         deviceId: id,
         hidden: device.hidden,
@@ -172,7 +177,7 @@ export default {
       return device;
     });
 
-    ctx.ipc.handle("set-alert", (payload) => {
+    ctx.ipc.handle("set-alert", async (payload) => {
       const { id, threshold } = payload as {
         id?: unknown;
         threshold?: unknown;
@@ -185,15 +190,17 @@ export default {
         threshold == null || Number.isNaN(numeric)
           ? null
           : Math.max(5, Math.min(95, Math.round(numeric / 5) * 5));
-      return store.upsertDevice(id, { alertThreshold });
+      const device = store.upsertDevice(id, { alertThreshold });
+      await store.flush();
+      return device;
     });
 
-    ctx.ipc.handle("reorder", (payload) => {
+    ctx.ipc.handle("reorder", async (payload) => {
       const ids = (payload as { ids?: unknown })?.ids;
       if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
         throw new Error("设备顺序无效");
       }
-      store.reorderDevices(ids);
+      await store.reorderDevices(ids);
     });
 
     ctx.ipc.handle("poll-now", async () => {
@@ -214,11 +221,11 @@ export default {
 
     ctx.ipc.handle("get-settings", () => store.getSettings());
 
-    ctx.ipc.handle("update-settings", (payload) => {
+    ctx.ipc.handle("update-settings", async (payload) => {
       if (!payload || typeof payload !== "object") {
         throw new Error("电量设置无效");
       }
-      const updated = manager.updateSettings(payload as Partial<BatterySettings>);
+      const updated = await manager.updateSettings(payload as Partial<BatterySettings>);
       ctx.log.info("电量设置已更新", { keys: Object.keys(payload) });
       ctx.tray.refresh();
       return updated;

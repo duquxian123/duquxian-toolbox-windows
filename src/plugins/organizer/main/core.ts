@@ -1,4 +1,12 @@
-import { copyFile, mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+  stat,
+  unlink,
+} from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import type {
   OrganizerExecuteResult,
@@ -48,10 +56,14 @@ export function formatDateName(date: Date): string {
 function assertValidDirectories(sourceDir: string, outputDir: string): void {
   const source = resolve(sourceDir);
   const output = resolve(outputDir);
-  if (source === output) {
+  const comparableSource =
+    process.platform === "win32" ? source.toLowerCase() : source;
+  const comparableOutput =
+    process.platform === "win32" ? output.toLowerCase() : output;
+  if (comparableSource === comparableOutput) {
     throw new Error("源文件夹和输出文件夹不能是同一个");
   }
-  if (output.startsWith(`${source}${sep}`)) {
+  if (comparableOutput.startsWith(`${comparableSource}${sep}`)) {
     throw new Error("输出文件夹不能位于源文件夹内部");
   }
 }
@@ -151,9 +163,40 @@ async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
     await rename(sourcePath, targetPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EXDEV") {
-      await copyFile(sourcePath, targetPath);
-      await unlink(sourcePath);
-      return;
+      const temporaryPath =
+        `${targetPath}.partial-${process.pid}-${Date.now()}-${
+          Math.random().toString(16).slice(2)
+        }`;
+      try {
+        await copyFile(sourcePath, temporaryPath);
+        const [sourceInfo, targetInfo] = await Promise.all([
+          stat(sourcePath),
+          stat(temporaryPath),
+        ]);
+        if (sourceInfo.size !== targetInfo.size) {
+          throw new Error("跨磁盘复制后的文件大小不一致");
+        }
+        await rename(temporaryPath, targetPath);
+        try {
+          await unlink(sourcePath);
+        } catch (unlinkError) {
+          try {
+            await rm(targetPath, { force: true });
+          } catch (cleanupError) {
+            throw new Error(
+              `源文件删除失败，且副本清理失败：${
+                cleanupError instanceof Error
+                  ? cleanupError.message
+                  : String(cleanupError)
+              }`,
+            );
+          }
+          throw unlinkError;
+        }
+        return;
+      } finally {
+        await rm(temporaryPath, { force: true }).catch(() => undefined);
+      }
     }
     throw error;
   }

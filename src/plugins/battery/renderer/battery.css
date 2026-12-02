@@ -2,137 +2,7 @@
   display: grid;
   min-width: 0;
   min-height: 100%;
-  grid-template-columns: minmax(0, 205px) minmax(0, 1fr);
-  gap: 24px;
-}
-
-.battery-nav {
-  position: sticky;
-  top: 0;
-  display: flex;
-  min-height: calc(100vh - 156px);
-  flex-direction: column;
-  width: 100%;
-  min-width: 0;
-  align-self: start;
-  overflow-x: clip;
-  padding: 2px 14px 12px 0;
-  border-right: 1px solid var(--line);
-}
-
-.battery-nav-main {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  gap: 3px;
-}
-
-.battery-nav-item {
-  display: flex;
-  width: 100%;
-  min-height: 38px;
-  align-items: center;
-  gap: 9px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  text-align: left;
-}
-
-.battery-nav-item:hover {
-  background: var(--surface-soft);
-  color: var(--ink);
-}
-
-.battery-nav-item.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.battery-device-nav {
-  display: grid;
-  width: 100%;
-  min-width: 0;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-}
-
-.battery-device-link {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  min-height: 33px;
-  overflow: hidden;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 8px;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: left;
-}
-
-.battery-device-link:hover,
-.battery-device-link.selected {
-  background: var(--surface-soft);
-  color: var(--ink);
-}
-
-.battery-device-link.selected {
-  box-shadow: inset 2px 0 var(--accent);
-}
-
-.battery-device-link-name {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  align-items: center;
-  gap: 7px;
-}
-
-.battery-device-link-name > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.battery-device-mini-icon {
-  display: grid;
-  width: 22px;
-  height: 22px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 5px;
-  background: var(--surface-muted);
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.battery-device-link small {
-  flex: 0 0 auto;
-  color: var(--faint);
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-
-.battery-device-link small.good {
-  color: var(--accent);
-}
-
-.battery-device-link small.warn {
-  color: #a57724;
-}
-
-.battery-device-link small.low {
-  color: var(--danger);
 }
 
 .battery-content {
@@ -216,6 +86,20 @@
 
 .battery-device-card.is-hidden {
   opacity: 0.72;
+}
+
+.battery-card-open {
+  display: grid;
+  min-height: 100%;
+  align-content: start;
+  gap: inherit;
+  border-radius: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.battery-card-open:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .battery-card-grid.compact .battery-device-card {
@@ -1022,12 +906,7 @@
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 1050px) {
-  .battery-hub {
-    grid-template-columns: minmax(0, 170px) minmax(0, 1fr);
-    gap: 18px;
-  }
-
+@media (max-width: 1080px) {
   .battery-detail-hero {
     grid-template-columns: 150px minmax(0, 1fr);
   }
@@ -1037,35 +916,7 @@
   }
 }
 
-@media (max-width: 940px) {
-  .battery-hub {
-    display: block;
-    grid-template-columns: 1fr;
-  }
-
-  .battery-nav {
-    position: static;
-    width: 100%;
-    min-height: auto;
-    margin-bottom: 18px;
-    padding: 0 0 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    overflow: hidden;
-  }
-
-  .battery-device-nav {
-    display: flex;
-    width: 100%;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    padding-left: 0;
-  }
-
-  .battery-device-link {
-    min-width: 145px;
-  }
-
+@media (max-width: 900px) {
   .battery-detail-hero {
     grid-template-columns: 1fr;
     justify-items: center;

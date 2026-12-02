@@ -1,5 +1,8 @@
 import { join } from "node:path";
-import { readJson } from "../../../main/fs-utils";
+import {
+  atomicJsonWrite,
+  readJsonRecovering,
+} from "../../../main/fs-utils";
 import { JsonWriteQueue } from "../../../main/json-write-queue";
 import type { Logger } from "../../../main/logger";
 import {
@@ -8,40 +11,16 @@ import {
 } from "../shared/protocol";
 import type { MouseProfile, MouseState } from "../shared/types";
 import { readLegacyState } from "./legacy";
-
-function normalizeState(input: unknown): MouseState | null {
-  if (!input || typeof input !== "object") return null;
-  const source = input as Partial<MouseState>;
-  if (!Array.isArray(source.profiles)) return null;
-  const defaults = createDefaultState();
-  const profiles = source.profiles
-    .slice(0, 3)
-    .map((profile, index) => {
-      const fallback =
-        defaults.profiles.find((candidate) => candidate.id === profile?.id) ??
-        defaults.profiles[index];
-      return sanitizeProfile(profile ?? {}, fallback);
-    });
-  while (profiles.length < 3) {
-    profiles.push(createDefaultState().profiles[profiles.length]);
-  }
-  const activeProfileId = profiles.some(
-    (profile) => profile.id === source.activeProfileId,
-  )
-    ? source.activeProfileId!
-    : profiles[0].id;
-  return {
-    version: 1,
-    activeProfileId,
-    profiles,
-    legacyImported: source.legacyImported === true,
-  };
-}
+import {
+  normalizeState,
+  profileCount,
+} from "./normalize";
 
 export class MouseJzm7Store {
   readonly filePath: string;
   private data: MouseState = createDefaultState();
   private readonly writes: JsonWriteQueue;
+  private mutations: Promise<void> = Promise.resolve();
 
   private constructor(rootDir: string, logger: Logger | null) {
     this.filePath = join(rootDir, "jzm7.json");
@@ -55,7 +34,24 @@ export class MouseJzm7Store {
     logger: Logger | null = null,
   ): Promise<MouseJzm7Store> {
     const store = new MouseJzm7Store(rootDir, logger);
-    const existing = normalizeState(await readJson<unknown>(store.filePath));
+    const raw = await readJsonRecovering<unknown>(
+      store.filePath,
+      (backupPath, error) => {
+        logger?.warn("JZM7 配置损坏，已隔离", { backupPath, error });
+      },
+    );
+    const existing = normalizeState(raw);
+    if (profileCount(raw) > 3) {
+      await atomicJsonWrite(
+        join(rootDir, `jzm7-migration-backup-${Date.now()}.json`),
+        raw,
+      ).catch((error) => {
+        logger?.error("JZM7 超出三个预设的迁移备份失败", { error });
+      });
+      logger?.warn("JZM7 旧配置超过三个预设，已生成备份", {
+        profileCount: profileCount(raw),
+      });
+    }
     if (existing) {
       store.data = existing;
       return store;
@@ -64,7 +60,20 @@ export class MouseJzm7Store {
       process.env.TOOLBOX_TEST_USER_DATA
         ? null
         : await readLegacyState().catch(() => null);
-    store.data = legacy ?? createDefaultState();
+    if (legacy && legacy.profiles.length > 3) {
+      await atomicJsonWrite(
+        join(rootDir, `jzm7-migration-backup-${Date.now()}.json`),
+        legacy,
+      ).catch((error) => {
+        logger?.error("JZM7 旧驱动迁移备份失败", { error });
+      });
+      logger?.warn("JZM7 旧驱动预设超过三个，已生成备份", {
+        profileCount: legacy.profiles.length,
+      });
+    }
+    store.data = legacy
+      ? normalizeState(legacy) ?? createDefaultState()
+      : createDefaultState();
     await store.persist();
     return store;
   }
@@ -78,39 +87,79 @@ export class MouseJzm7Store {
     return profile ? structuredClone(profile) : null;
   }
 
+  prepareProfile(input: Partial<MouseProfile>, id: string): MouseProfile {
+    const fallback = this.data.profiles.find((profile) => profile.id === id);
+    if (!fallback) throw new Error("预设不存在");
+    return sanitizeProfile({ ...input, id }, fallback);
+  }
+
   async saveProfile(input: Partial<MouseProfile>, id: string): Promise<MouseState> {
-    const index = this.data.profiles.findIndex((profile) => profile.id === id);
-    if (index < 0) throw new Error("预设不存在");
-    this.data.profiles[index] = sanitizeProfile(
-      { ...input, id },
-      this.data.profiles[index],
-    );
-    await this.persist();
-    return this.getState();
+    return this.commit((next) => {
+      const index = next.profiles.findIndex((profile) => profile.id === id);
+      if (index < 0) throw new Error("预设不存在");
+      next.profiles[index] = sanitizeProfile(
+        { ...input, id },
+        next.profiles[index],
+      );
+      return next;
+    });
   }
 
   async setActiveProfile(id: string): Promise<MouseState> {
-    if (!this.data.profiles.some((profile) => profile.id === id)) {
-      throw new Error("预设不存在");
-    }
-    this.data.activeProfileId = id;
-    await this.persist();
-    return this.getState();
+    return this.commit((next) => {
+      if (!next.profiles.some((profile) => profile.id === id)) {
+        throw new Error("预设不存在");
+      }
+      next.activeProfileId = id;
+      return next;
+    });
+  }
+
+  async commitAppliedProfile(
+    profile: MouseProfile,
+    id: string,
+  ): Promise<MouseState> {
+    return this.commit((next) => {
+      const index = next.profiles.findIndex((candidate) => candidate.id === id);
+      if (index < 0) throw new Error("预设不存在");
+      next.profiles[index] = profile;
+      next.activeProfileId = id;
+      return next;
+    });
   }
 
   async importLegacy(): Promise<{ imported: boolean; state: MouseState }> {
     const legacy = await readLegacyState();
     if (!legacy) return { imported: false, state: this.getState() };
-    this.data = legacy;
-    await this.persist();
-    return { imported: true, state: this.getState() };
+    const state = normalizeState(legacy) ?? createDefaultState();
+    return {
+      imported: true,
+      state: await this.commit(() => state),
+    };
   }
 
   async flush(): Promise<void> {
+    await this.mutations.catch(() => undefined);
     await this.persist();
+    await this.writes.flush();
   }
 
   private persist(): Promise<void> {
     return this.writes.enqueue(this.data);
+  }
+
+  private async commit(
+    update: (next: MouseState) => MouseState,
+  ): Promise<MouseState> {
+    let result = this.getState();
+    const operation = this.mutations.then(async () => {
+      const next = update(structuredClone(this.data));
+      await this.writes.enqueue(next);
+      this.data = next;
+      result = this.getState();
+    });
+    this.mutations = operation.catch(() => undefined);
+    await operation;
+    return result;
   }
 }

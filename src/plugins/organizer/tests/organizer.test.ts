@@ -210,6 +210,13 @@ describe("buildPlan", () => {
     await expect(buildPlan(workDir, workDir)).rejects.toThrow("不能是同一个");
   });
 
+  it("rejects identical Windows paths with different letter casing", async () => {
+    if (process.platform !== "win32") return;
+    await expect(
+      buildPlan(workDir, workDir.toUpperCase()),
+    ).rejects.toThrow("不能是同一个");
+  });
+
   it("rejects output inside source", async () => {
     const nested = join(workDir, "out");
     await mkdir(nested);

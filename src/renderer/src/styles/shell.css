@@ -66,39 +66,6 @@
   background: var(--bg);
 }
 
-.topbar {
-  display: flex;
-  height: 60px;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 32px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.topbar-title {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.topbar-tool {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.topbar-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-}
-
 .page-content {
   flex: 1;
   overflow: auto;
@@ -123,7 +90,7 @@
   margin: 0 auto;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 900px) {
   .app-shell {
     grid-template-columns: 72px minmax(0, 1fr);
   }
@@ -141,7 +108,6 @@
     padding: 0;
   }
 
-  .topbar,
   .page-content {
     padding-inline: 20px;
   }

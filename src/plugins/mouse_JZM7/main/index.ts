@@ -3,6 +3,7 @@ import type {
   PluginMainModule,
 } from "../../../main/plugin/types";
 import type { MouseDeviceStatus, MouseProfile } from "../shared/types";
+import { validateProfileForApply } from "../shared/protocol";
 import { MouseJzm7Client } from "./client";
 import { MouseJzm7Store } from "./store";
 
@@ -74,10 +75,24 @@ export default {
     });
 
     ctx.ipc.handle("apply-profile", async (payload) => {
-      const profile = readProfilePayload(payload);
-      await store.saveProfile(profile, profile.id);
-      await store.setActiveProfile(profile.id);
+      const requested = readProfilePayload(payload);
+      const profile = store.prepareProfile(requested, requested.id);
+      const validationErrors = validateProfileForApply(profile);
+      if (validationErrors.length > 0) {
+        throw new Error(validationErrors.join("\n"));
+      }
       const result = await client.apply(profile);
+      try {
+        await store.commitAppliedProfile(profile, profile.id);
+      } catch (error) {
+        ctx.log.error("JZM7 硬件已写入但本地配置保存失败", {
+          profileId: profile.id,
+          error,
+        });
+        throw new Error(
+          "鼠标已写入，但本地配置保存失败。请修复磁盘权限后重新应用。",
+        );
+      }
       ctx.log.info("JZM7 配置已应用", {
         profileId: profile.id,
         commandCount: result.commandCount,

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Button } from "../ui";
 import { Icon } from "./Icon";
 
 interface BoundaryProps {
@@ -15,10 +16,12 @@ export function PluginErrorCard({
   pluginId,
   message,
   onRetry,
+  retrying = false,
 }: {
   pluginId: string;
   message: string;
   onRetry: () => void;
+  retrying?: boolean;
 }) {
   return (
     <div className="plugin-error-card">
@@ -29,9 +32,9 @@ export function PluginErrorCard({
         <strong>插件 {pluginId} 无法运行</strong>
         <p>{message}</p>
       </div>
-      <button className="action secondary" onClick={onRetry}>
-        重试
-      </button>
+      <Button variant="secondary" disabled={retrying} onClick={onRetry}>
+        {retrying ? "重试中…" : "重试"}
+      </Button>
     </div>
   );
 }

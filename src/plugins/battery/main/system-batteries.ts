@@ -12,6 +12,7 @@ export interface SystemBatteryDevice {
 
 const SCAN_TIMEOUT_MS = 20000;
 const WATCH_EVERY_S = 10;
+export const SYSTEM_BATTERY_STALE_MS = 45_000;
 let watcher: ChildProcess | null = null;
 let latest = new Map<string, SystemBatteryDevice>();
 let seenAt = 0;
@@ -110,13 +111,29 @@ export function startSystemBatteryWatcher(): void {
 export function stopSystemBatteryWatcher(): void {
   watcher?.kill();
   watcher = null;
+  latest.clear();
+  seenAt = 0;
 }
 
-export function getSystemBattery(id: string): SystemBatteryDevice | null {
+export function isSystemBatterySnapshotFresh(
+  snapshotAt: number,
+  now = Date.now(),
+): boolean {
+  return snapshotAt > 0 && now - snapshotAt <= SYSTEM_BATTERY_STALE_MS;
+}
+
+export function getSystemBattery(
+  id: string,
+  now = Date.now(),
+): SystemBatteryDevice | null {
+  if (!isSystemBatterySnapshotFresh(seenAt, now)) return null;
   return latest.get(id) ?? null;
 }
 
-export function listSystemBatteries(): SystemBatteryDevice[] {
+export function listSystemBatteries(
+  now = Date.now(),
+): SystemBatteryDevice[] {
+  if (!isSystemBatterySnapshotFresh(seenAt, now)) return [];
   return Array.from(latest.values());
 }
 

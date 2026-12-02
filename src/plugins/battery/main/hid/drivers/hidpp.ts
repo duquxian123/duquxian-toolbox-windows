@@ -140,6 +140,10 @@ export function parseVoltage(params: BatteryFrame): BatteryReading {
   };
 }
 
+export function hasReportedCapacity(reading: BatteryReading): boolean {
+  return typeof reading.capacity === "number";
+}
+
 const FEATURES: FeatureDefinition[] = [
   { feature: UNIFIED_BATTERY, fn: 1, parse: parseUnified },
   { feature: BATTERY_STATUS, fn: 0, parse: parseStatus },
@@ -177,7 +181,9 @@ async function readRoute(
 ): Promise<BatteryReading> {
   const params = await call(channel, route.device, route.index, route.entry.fn);
   const reading = route.entry.parse(params);
-  if (!reading.capacity) throw new Error("waiting for device to report");
+  if (!hasReportedCapacity(reading)) {
+    throw new Error("waiting for device to report");
+  }
   return reading;
 }
 

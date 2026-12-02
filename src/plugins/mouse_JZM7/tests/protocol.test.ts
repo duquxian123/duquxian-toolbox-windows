@@ -7,6 +7,7 @@ import {
   encodeMacro,
   macroAsShortcut,
   sanitizeProfile,
+  validateProfileForApply,
 } from "../shared/protocol";
 import { encodeCommandFrame } from "../shared/wire";
 
@@ -175,5 +176,43 @@ describe("JZM7 profile protocol", () => {
         loopCount: 0,
       }),
     ).toBe("05402C");
+  });
+
+  it("rejects only macros used by side keys above 255 encoded bytes", () => {
+    const profile = createDefaultProfile(1);
+    const macro = {
+      id: "long",
+      title: "长宏",
+      steps: Array.from({ length: 51 }, (_, index) => ({
+        delayMs: index,
+        down: index % 2 === 0,
+        label: "G",
+        windowsKeyCode: 71,
+      })),
+      loopCount: 0,
+    };
+    profile.macros = [macro];
+    profile.bindings.key_4 = {
+      ...profile.bindings.key_4,
+      code: "100077",
+      title: macro.title,
+      macroId: macro.id,
+    };
+
+    expect(validateProfileForApply(profile)).toEqual([]);
+    profile.macros[0].steps.push({
+      delayMs: 0,
+      down: true,
+      label: "G",
+      windowsKeyCode: 71,
+    });
+    expect(validateProfileForApply(profile)).toHaveLength(1);
+
+    profile.bindings.key_4 = {
+      ...profile.bindings.key_4,
+      code: "ffffff",
+      macroId: "",
+    };
+    expect(validateProfileForApply(profile)).toEqual([]);
   });
 });
