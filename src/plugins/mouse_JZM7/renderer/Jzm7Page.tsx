@@ -25,9 +25,9 @@ import { MouseIcon } from "./icons";
 type Tab = "performance" | "buttons" | "macros";
 
 const TABS: Array<{ id: Tab; label: string }> = [
-  { id: "performance", label: "性能" },
   { id: "buttons", label: "侧键" },
   { id: "macros", label: "宏" },
+  { id: "performance", label: "性能" },
 ];
 
 const EMPTY_DEVICE: MouseDeviceStatus = {
@@ -84,7 +84,6 @@ export function Jzm7Page({
   const [device, setDevice] = useState<MouseDeviceStatus>(EMPTY_DEVICE);
   const [tab, setTab] = useState<Tab>("performance");
   const [busy, setBusy] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const [selectedMacroId, setSelectedMacroId] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [captureBinding, setCaptureBinding] = useState<MouseButtonId | null>(
@@ -106,6 +105,10 @@ export function Jzm7Page({
     activeProfile.macros.find((macro) => macro.id === selectedMacroId) ??
     activeProfile.macros[0] ??
     null;
+  const dirty =
+    state !== null &&
+    savedState !== null &&
+    JSON.stringify(state) !== JSON.stringify(savedState);
 
   useEffect(() => {
     let live = true;
@@ -222,7 +225,6 @@ export function Jzm7Page({
           }
         : current,
     );
-    setDirty(true);
   }
 
   function patchProfile(patch: Partial<MouseProfile>) {
@@ -256,7 +258,46 @@ export function Jzm7Page({
         ),
       };
     });
-    setDirty(true);
+  }
+
+  async function addMacro() {
+    const macro = newMacro();
+    if (!savedState) return;
+    const previousSavedState = savedState;
+    const savedProfile = savedState.profiles.find(
+      (profile) => profile.id === activeProfile.id,
+    );
+    if (!savedProfile) return;
+    const savedProfileWithMacro = {
+      ...savedProfile,
+      macros: [...savedProfile.macros, macro],
+    };
+    setState((current) =>
+      current
+        ? {
+            ...current,
+            profiles: current.profiles.map((profile) =>
+              profile.id === current.activeProfileId
+                ? { ...profile, macros: [...profile.macros, macro] }
+                : profile,
+            ),
+          }
+        : current,
+    );
+    setSavedState({
+      ...savedState,
+      profiles: savedState.profiles.map((profile) =>
+        profile.id === savedProfile.id ? savedProfileWithMacro : profile,
+      ),
+    });
+    setSelectedMacroId(macro.id);
+    setRecording(false);
+    try {
+      await mouseApi.saveProfile(savedProfileWithMacro);
+    } catch (error) {
+      setSavedState(previousSavedState);
+      notify(errorMessage(error), "error");
+    }
   }
 
   async function refreshDevice() {
@@ -271,21 +312,13 @@ export function Jzm7Page({
     }
   }
 
-  async function selectProfile(profile: MouseProfile) {
+  function selectProfile(profile: MouseProfile) {
     if (profile.id === activeProfile.id) return;
-    setBusy(true);
-    try {
-      const next = await mouseApi.setActiveProfile(profile.id);
-      setState(next);
-      setSavedState(next);
-      setDirty(false);
-      setSelectedMacroId(null);
-      setRecording(false);
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    } finally {
-      setBusy(false);
-    }
+    setState((current) =>
+      current ? { ...current, activeProfileId: profile.id } : current,
+    );
+    setSelectedMacroId(null);
+    setRecording(false);
   }
 
   async function applyProfile() {
@@ -293,7 +326,6 @@ export function Jzm7Page({
     setRecording(false);
     try {
       const result = await mouseApi.applyProfile(activeProfile);
-      setDirty(false);
       if (state) setSavedState(structuredClone(state));
       notify(`${result.message}（${result.commandCount} 条命令）`);
       setDevice(await mouseApi.refreshDevice());
@@ -307,7 +339,6 @@ export function Jzm7Page({
   function cancelChanges() {
     if (!savedState) return;
     setState(structuredClone(savedState));
-    setDirty(false);
     setCaptureBinding(null);
     setRecording(false);
     notify("已取消修改", "info");
@@ -365,7 +396,7 @@ export function Jzm7Page({
                 className={`jzm7-profile-chip ${
                   profile.id === activeProfile.id ? "active" : ""
                 }`}
-                onClick={() => void selectProfile(profile)}
+                onClick={() => selectProfile(profile)}
                 disabled={busy}
               >
                 <span>{profile.id.padStart(2, "0")}</span>
@@ -471,6 +502,7 @@ export function Jzm7Page({
           setRecording={setRecording}
           replaceProfile={replaceProfile}
           updateMacro={updateMacro}
+          addMacro={() => void addMacro()}
         />
       )}
     </div>
@@ -617,17 +649,6 @@ function PerformanceEditor({
   deviceDpiIndex: number | null;
   updateProfile(patch: Partial<MouseProfile>): void;
 }) {
-  const updateSensitivity = (
-    index: number,
-    patch: Partial<MouseProfile["sensitivities"][number]>,
-  ) => {
-    updateProfile({
-      sensitivities: profile.sensitivities.map((item, itemIndex) =>
-        itemIndex === index ? { ...item, ...patch } : item,
-      ),
-    });
-  };
-
   return (
     <div className="jzm7-grid">
       <section className="jzm7-card span-2">
@@ -666,43 +687,28 @@ function PerformanceEditor({
           {profile.sensitivities
             .slice(0, profile.levelIndex + 2)
             .map((sensitivity, index) => (
-              <div
+              <button
+                type="button"
                 key={sensitivity.level}
                 className={`jzm7-level ${
-                  (deviceDpiIndex ?? profile.dpiIndex) === index
-                    ? "active"
-                    : ""
+                  profile.dpiIndex === index ? "active" : ""
                 }`}
+                aria-label={`选择第 ${index + 1} 档，${sensitivity.value} DPI，颜色 ${sensitivity.color}`}
+                aria-pressed={profile.dpiIndex === index}
                 onClick={() => updateProfile({ dpiIndex: index })}
               >
                 <span className="jzm7-level-number">
                   {sensitivity.level}
                 </span>
-                <input
-                  type="number"
-                  min={100}
-                  max={12000}
-                  step={100}
-                  value={sensitivity.value}
-                  onChange={(event) =>
-                    updateSensitivity(index, {
-                      value: Number(event.target.value),
-                    })
-                  }
-                  onClick={(event) => event.stopPropagation()}
+                <span className="jzm7-level-value">
+                  {sensitivity.value}
+                </span>
+                <span
+                  className="jzm7-level-color"
+                  style={{ backgroundColor: sensitivity.color }}
+                  title={sensitivity.color}
                 />
-                <input
-                  aria-label={`第 ${index + 1} 档颜色`}
-                  type="color"
-                  value={sensitivity.color}
-                  onChange={(event) =>
-                    updateSensitivity(index, {
-                      color: event.target.value.toUpperCase(),
-                    })
-                  }
-                  onClick={(event) => event.stopPropagation()}
-                />
-              </div>
+              </button>
             ))}
         </div>
       </section>
@@ -991,6 +997,7 @@ function MacroEditor({
   setRecording,
   replaceProfile,
   updateMacro,
+  addMacro,
 }: {
   profile: MouseProfile;
   selectedMacro: MouseMacro | null;
@@ -999,6 +1006,7 @@ function MacroEditor({
   setRecording(value: boolean): void;
   replaceProfile(profile: MouseProfile): void;
   updateMacro(id: string, update: (macro: MouseMacro) => MouseMacro): void;
+  addMacro(): void;
 }) {
   return (
     <div className="jzm7-grid macro-grid">
@@ -1011,14 +1019,7 @@ function MacroEditor({
           <button
             className="jzm7-icon-button"
             aria-label="新建宏"
-            onClick={() => {
-              const macro = newMacro();
-              replaceProfile({
-                ...profile,
-                macros: [...profile.macros, macro],
-              });
-              selectMacro(macro.id);
-            }}
+            onClick={addMacro}
           >
             +
           </button>

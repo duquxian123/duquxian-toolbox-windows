@@ -26,10 +26,35 @@ test("launches the shell and opens core settings", async () => {
     await expect(
       page.getByRole("heading", { name: "JZM7 鼠标驱动" }),
     ).toBeVisible();
-    await expect(page.getByRole("tab")).toHaveText(["性能", "侧键", "宏"]);
+    await expect(page.getByRole("tab")).toHaveText(["侧键", "宏", "性能"]);
     await expect(
       page.locator(".jzm7-field select").filter({ hasText: "1000 Hz" }),
     ).toHaveCount(1);
+    const dpiLevels = page.locator(".jzm7-level");
+    await expect(dpiLevels).toHaveCount(6);
+    await expect(dpiLevels.locator("input")).toHaveCount(0);
+    const initialDpiIndex = await dpiLevels.evaluateAll((levels) =>
+      levels.findIndex((level) => level.classList.contains("active")),
+    );
+    expect(initialDpiIndex).toBeGreaterThanOrEqual(0);
+    const nextDpiIndex = (initialDpiIndex + 1) % (await dpiLevels.count());
+    await dpiLevels.nth(nextDpiIndex).click();
+    await expect(dpiLevels.nth(nextDpiIndex)).toHaveClass(/active/);
+    await expect(page.getByRole("button", { name: "取消修改" })).toBeVisible();
+    await dpiLevels.nth(initialDpiIndex).click();
+    await expect(
+      page.getByRole("button", { name: "取消修改" }),
+    ).toHaveCount(0);
+
+    const profileChips = page.locator(".jzm7-profile-chip");
+    await profileChips.nth(1).click();
+    await expect(page.getByRole("button", { name: "取消修改" })).toBeVisible();
+    await page.getByRole("button", { name: "取消修改" }).click();
+    await expect(profileChips.nth(0)).toHaveClass(/active/);
+    await expect(
+      page.getByRole("button", { name: "取消修改" }),
+    ).toHaveCount(0);
+
     await page.getByRole("tab", { name: "侧键" }).click();
     await expect(
       page.getByRole("heading", { name: "侧键映射" }),
@@ -42,6 +67,24 @@ test("launches the shell and opens core settings", async () => {
     await expect(sideKey.getByRole("button", { name: "Ctrl+W" })).toBeVisible();
     await page.getByRole("button", { name: "取消修改" }).click();
     await expect(sideKey.locator("select")).toHaveValue("forward");
+    await expect(
+      page.getByRole("button", { name: "取消修改" }),
+    ).toHaveCount(0);
+
+    await page.getByRole("tab", { name: "宏" }).click();
+    await page.getByRole("button", { name: "新建宏" }).click();
+    const macroName = page.locator(".jzm7-macro-name");
+    await expect(macroName).toHaveValue("新宏");
+    await expect(
+      page.getByRole("button", { name: "取消修改" }),
+    ).toHaveCount(0);
+    await macroName.fill("测试宏");
+    await expect(page.getByRole("button", { name: "取消修改" })).toBeVisible();
+    await page.getByRole("button", { name: "取消修改" }).click();
+    await expect(macroName).toHaveValue("新宏");
+    await expect(
+      page.getByRole("button", { name: "取消修改" }),
+    ).toHaveCount(0);
 
     const logPath = join(userData, "logs", "toolbox.log");
     await expect

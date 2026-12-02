@@ -311,7 +311,7 @@
 .jzm7-profile-title-card input,
 .jzm7-field select,
 .jzm7-binding-row select,
-.jzm7-level input,
+.jzm7-level-value,
 .jzm7-shortcut,
 .jzm7-loop input,
 .jzm7-macro-name {
@@ -447,9 +447,14 @@
   grid-template-columns: 34px minmax(100px, 1fr) 44px;
   align-items: center;
   gap: 10px;
+  width: 100%;
   padding: 9px;
   border: 1px solid transparent;
+  color: inherit;
+  background: transparent;
   border-radius: 10px;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -469,10 +474,12 @@
   font-weight: 750;
 }
 
-.jzm7-level input[type="color"] {
+.jzm7-level-color {
+  display: block;
   width: 38px;
   height: 34px;
-  padding: 3px;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 .jzm7-range {

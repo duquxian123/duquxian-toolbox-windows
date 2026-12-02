@@ -76,6 +76,7 @@ export default {
     ctx.ipc.handle("apply-profile", async (payload) => {
       const profile = readProfilePayload(payload);
       await store.saveProfile(profile, profile.id);
+      await store.setActiveProfile(profile.id);
       const result = await client.apply(profile);
       ctx.log.info("JZM7 配置已应用", {
         profileId: profile.id,

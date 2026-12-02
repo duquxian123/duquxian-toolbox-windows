@@ -46,6 +46,7 @@
   "build": {
     "appId": "com.duquxian.toolbox",
     "productName": "独去闲工具箱",
+    "afterPack": "./scripts/after-pack.mjs",
     "electronDist": "node_modules/electron/dist",
     "npmRebuild": false,
     "asar": true,
