@@ -11,7 +11,6 @@ import {
   createDefaultProfile,
 } from "../shared/protocol";
 import {
-  MOUSE_BUTTON_IDS,
   type ButtonBinding,
   type MouseButtonId,
   type MouseDeviceStatus,
@@ -61,15 +60,6 @@ function newMacro(): MouseMacro {
   };
 }
 
-function timeLabel(value: number): string {
-  if (!value) return "尚未读取";
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(new Date(value));
-}
-
 export function Jzm7Page({
   notify,
 }: {
@@ -85,8 +75,6 @@ export function Jzm7Page({
   const [captureBinding, setCaptureBinding] = useState<MouseButtonId | null>(
     null,
   );
-  const [diagnostic, setDiagnostic] = useState(false);
-  const [diagnosticLog, setDiagnosticLog] = useState("");
   const recordingStart = useRef(0);
   const lastStepAt = useRef(0);
 
@@ -187,29 +175,6 @@ export function Jzm7Page({
     return () => window.removeEventListener("keydown", capture, true);
   }, [captureBinding]);
 
-  useEffect(() => {
-    if (!diagnostic) return;
-    const log = (event: KeyboardEvent, action: string) => {
-      if (!["F13", "F14"].includes(event.key)) return;
-      setDiagnosticLog((current) =>
-        `${current}${new Date().toLocaleTimeString("zh-CN")} ${action} ${event.key} (${event.code})\n`,
-      );
-    };
-    const down = (event: KeyboardEvent) => log(event, "按下");
-    const up = (event: KeyboardEvent) => log(event, "松开");
-    window.addEventListener("keydown", down, true);
-    window.addEventListener("keyup", up, true);
-    const restore = () => {
-      void mouseApi.applyProfile(activeProfile);
-    };
-    window.addEventListener("beforeunload", restore);
-    return () => {
-      window.removeEventListener("keydown", down, true);
-      window.removeEventListener("keyup", up, true);
-      window.removeEventListener("beforeunload", restore);
-    };
-  }, [diagnostic, activeProfile]);
-
   function replaceProfile(profile: MouseProfile) {
     setState((current) =>
       current
@@ -296,18 +261,6 @@ export function Jzm7Page({
     }
   }
 
-  async function refreshDevice() {
-    setBusy(true);
-    try {
-      setDevice(await mouseApi.refreshDevice());
-    } catch (error) {
-      setDevice({ ...EMPTY_DEVICE, readAt: Date.now() });
-      notify(errorMessage(error), "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function selectProfile(profile: MouseProfile) {
     if (profile.id === activeProfile.id) return;
     setState((current) =>
@@ -340,35 +293,6 @@ export function Jzm7Page({
     notify("已取消修改", "info");
   }
 
-  async function startDiagnostic() {
-    setBusy(true);
-    try {
-      const result = await mouseApi.startDiagnostic();
-      setDiagnostic(true);
-      setDiagnosticLog(
-        `${new Date().toLocaleString("zh-CN")} 开始诊断：后侧=F13，靠近滚轮=F14\n`,
-      );
-      notify(`${result.message}，请保持本窗口在前台`);
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function stopDiagnostic() {
-    setBusy(true);
-    try {
-      await mouseApi.applyProfile(activeProfile);
-      setDiagnostic(false);
-      notify("已退出诊断并恢复当前配置");
-    } catch (error) {
-      notify(errorMessage(error), "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (!state) {
     return (
       <div className="jzm7-page">
@@ -382,68 +306,7 @@ export function Jzm7Page({
 
   return (
     <div className="jzm7-page">
-      <header className="jzm7-hero">
-        <div className="jzm7-hero-copy">
-          <h1>JZM7 鼠标驱动</h1>
-          <div className="jzm7-profile-switcher">
-            {state.profiles.map((profile) => (
-              <button
-                key={profile.id}
-                className={`jzm7-profile-chip ${
-                  profile.id === activeProfile.id ? "active" : ""
-                }`}
-                onClick={() => selectProfile(profile)}
-                disabled={busy}
-              >
-                <strong>{profile.name}</strong>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="jzm7-device-card">
-          <div className={`jzm7-status-dot ${device.connected ? "online" : ""}`} />
-          <div>
-            <strong>{device.connected ? "设备已连接" : "设备未连接"}</strong>
-            <span>{device.serialNumber || device.product}</span>
-          </div>
-          <div className="jzm7-device-stats">
-            <span>
-              <b>{device.battery ?? "--"}</b>
-              电量 %
-            </span>
-            <span>
-              <b>{device.firmware ?? "--"}</b>
-              固件
-            </span>
-            <span>
-              <b>{device.dpiIndex === null ? "--" : device.dpiIndex + 1}</b>
-              当前 DPI 档
-            </span>
-          </div>
-          <button
-            className="jzm7-button subtle"
-            onClick={() => void refreshDevice()}
-            disabled={busy}
-          >
-            刷新状态
-          </button>
-        </div>
-      </header>
-
-      <div className="jzm7-commandbar">
-        <div className="jzm7-tabs" role="tablist">
-          {TABS.map((item) => (
-            <button
-              key={item.id}
-              role="tab"
-              aria-selected={tab === item.id}
-              className={tab === item.id ? "active" : ""}
-              onClick={() => setTab(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+      <header className="jzm7-page-header">
         <div className="jzm7-actions">
           {dirty && <span className="jzm7-dirty">未保存</span>}
           {dirty && (
@@ -463,174 +326,96 @@ export function Jzm7Page({
             {busy ? "正在与鼠标通信..." : "应用到鼠标"}
           </button>
         </div>
-      </div>
-
-      {tab === "performance" && (
-        <PerformanceEditor
-          profile={activeProfile}
-          deviceDpiIndex={device.dpiIndex}
-          updateProfile={patchProfile}
-        />
-      )}
-      {tab === "buttons" && (
-        <ButtonEditor
-          profile={activeProfile}
-          updateBinding={updateBinding}
-          captureBinding={captureBinding}
-          setCaptureBinding={setCaptureBinding}
-          diagnostic={diagnostic}
-          diagnosticLog={diagnosticLog}
-          startDiagnostic={() => void startDiagnostic()}
-          stopDiagnostic={() => void stopDiagnostic()}
-          copyDiagnosticLog={() => {
-            void navigator.clipboard.writeText(diagnosticLog);
-            notify("诊断日志已复制");
-          }}
-        />
-      )}
-      {tab === "macros" && (
-        <MacroEditor
-          profile={activeProfile}
-          selectedMacro={selectedMacro}
-          recording={recording}
-          selectMacro={setSelectedMacroId}
-          setRecording={setRecording}
-          replaceProfile={replaceProfile}
-          updateMacro={updateMacro}
-          addMacro={() => void addMacro()}
-        />
-      )}
-    </div>
-  );
-}
-
-function Overview({
-  profile,
-  device,
-  legacyImported,
-  updateProfile,
-}: {
-  profile: MouseProfile;
-  device: MouseDeviceStatus;
-  legacyImported: boolean;
-  updateProfile(patch: Partial<MouseProfile>): void;
-}) {
-  return (
-    <div className="jzm7-grid overview-grid">
-      <section className="jzm7-card jzm7-profile-title-card">
-        <label>
-          预设名称
-          <input
-            value={profile.name}
-            maxLength={30}
-            onChange={(event) => updateProfile({ name: event.target.value })}
-          />
-        </label>
-        <div className="jzm7-summary">
-          <div>
-            <span>轮询率</span>
-            <strong>{POLLING_RATES[profile.rateIndex]} Hz</strong>
-          </div>
-          <div>
-            <span>DPI 档数</span>
-            <strong>{profile.levelIndex + 2}</strong>
-          </div>
-          <div>
-            <span>当前档位</span>
-            <strong>{profile.dpiIndex + 1}</strong>
-          </div>
-          <div>
-            <span>侧键映射</span>
-            <strong>
-              {
-                MOUSE_BUTTON_IDS.filter(
-                  (id) =>
-                    profile.bindings[id].code !==
-                    createDefaultProfile(1).bindings[id].code,
-                ).length
-              }
-              个自定义
-            </strong>
-          </div>
+        <div className="jzm7-battery-pill" aria-label="鼠标电量">
+          <BatteryIcon />
+          <strong>
+            {device.battery === null ? "--" : `${device.battery}%`}
+          </strong>
+          <span>电量</span>
         </div>
-      </section>
-      <section className="jzm7-card">
-        <div className="jzm7-section-heading">
-          <div>
-            <h2>设备状态</h2>
-            <p>{timeLabel(device.readAt)} 读取</p>
+      </header>
+
+      <div className="jzm7-layout">
+        <aside className="jzm7-config-rail">
+          <div className="jzm7-config-rail-heading">
+            <strong>配置</strong>
           </div>
-          <span className={`jzm7-badge ${device.connected ? "ok" : "muted"}`}>
-            {device.connected ? "在线" : "离线"}
-          </span>
-        </div>
-        <div className="jzm7-battery">
           <div
-            className="jzm7-battery-fill"
-            style={{ width: `${Math.max(0, device.battery ?? 0)}%` }}
-          />
-          <span>{device.battery === null ? "--" : `${device.battery}%`}</span>
-        </div>
-        <dl className="jzm7-details">
-          <div>
-            <dt>接收器</dt>
-            <dd>{device.product}</dd>
+            className="jzm7-profile-switcher"
+            role="tablist"
+            aria-label="配置"
+            aria-orientation="vertical"
+          >
+            {state.profiles.map((profile) => (
+              <button
+                key={profile.id}
+                className={`jzm7-profile-chip ${
+                  profile.id === activeProfile.id ? "active" : ""
+                }`}
+                role="tab"
+                aria-selected={profile.id === activeProfile.id}
+                onClick={() => selectProfile(profile)}
+                disabled={busy}
+              >
+                <ProfileTabIcon />
+                <span className="jzm7-profile-tab-copy">
+                  <strong>{profile.name}</strong>
+                  <small>独立侧键 · 宏 · 性能</small>
+                </span>
+                {profile.id === activeProfile.id && <em>当前</em>}
+              </button>
+            ))}
           </div>
-          <div>
-            <dt>序列号</dt>
-            <dd>{device.serialNumber || "--"}</dd>
+        </aside>
+
+        <main className="jzm7-workspace">
+          <div className="jzm7-commandbar">
+            <div className="jzm7-tabs" role="tablist">
+              {TABS.map((item) => (
+                <button
+                  key={item.id}
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  className={tab === item.id ? "active" : ""}
+                  onClick={() => setTab(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div>
-            <dt>工作模式</dt>
-            <dd>{device.workMode === 2 ? "有线" : "无线"}</dd>
+
+          <div className="jzm7-editor">
+            {tab === "performance" && (
+              <PerformanceEditor
+                profile={activeProfile}
+                deviceDpiIndex={device.dpiIndex}
+                updateProfile={patchProfile}
+              />
+            )}
+            {tab === "buttons" && (
+              <ButtonEditor
+                profile={activeProfile}
+                updateBinding={updateBinding}
+                captureBinding={captureBinding}
+                setCaptureBinding={setCaptureBinding}
+              />
+            )}
+            {tab === "macros" && (
+              <MacroEditor
+                profile={activeProfile}
+                selectedMacro={selectedMacro}
+                recording={recording}
+                selectMacro={setSelectedMacroId}
+                setRecording={setRecording}
+                replaceProfile={replaceProfile}
+                updateMacro={updateMacro}
+                addMacro={() => void addMacro()}
+              />
+            )}
           </div>
-          <div>
-            <dt>旧配置</dt>
-            <dd>{legacyImported ? "已从驱动导入" : "未导入"}</dd>
-          </div>
-        </dl>
-      </section>
-      <section className="jzm7-card">
-        <div className="jzm7-section-heading">
-          <div>
-            <h2>鼠标开关</h2>
-            <p>旧版只保存这两个字段；新版保留兼容，不伪造硬件下发。</p>
-          </div>
-        </div>
-        <label className="jzm7-toggle-row">
-          <span>
-            <strong>电量指示灯</strong>
-            <small>保留旧版配置字段</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={profile.batteryLed}
-            onChange={(event) =>
-              updateProfile({ batteryLed: event.target.checked })
-            }
-          />
-        </label>
-        <label className="jzm7-toggle-row">
-          <span>
-            <strong>移动唤醒</strong>
-            <small>保留旧版配置字段</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={profile.wakeUp}
-            onChange={(event) =>
-              updateProfile({ wakeUp: event.target.checked })
-            }
-          />
-        </label>
-      </section>
-      <section className="jzm7-card jzm7-note-card">
-        <h2>这次修复了什么</h2>
-        <p>
-          新版不再在切换预设时触发侧键以外的下发，也不会重复注册事件。应用时由单一队列逐条写入，
-          只有收到对应 ACK 才会返回成功。
-        </p>
-      </section>
+        </main>
+      </div>
     </div>
   );
 }
@@ -765,29 +550,90 @@ function PerformanceEditor({
 function SideKeyMouseGraphic() {
   return (
     <div className="jzm7-side-mouse-graphic" aria-hidden="true">
-      <svg viewBox="0 0 220 260">
+      <svg viewBox="0 0 360 600">
         <path
           className="jzm7-side-mouse"
-          d="M78 25c36 0 66 27 72 64l14 100c4 28-18 51-50 51H58c-32 0-54-23-49-51l14-100c7-37 30-64 55-64Z"
+          d="M180 18C246 18 312 55 328 137C342 214 337 330 331 446C327 523 301 560 267 578C224 596 136 596 93 578C59 560 33 523 29 446C23 330 18 214 32 137C48 55 114 18 180 18Z"
+        />
+        <path
+          className="jzm7-side-mouse-detail"
+          d="M180 18V236M32 137C73 225 142 236 180 236C218 236 287 225 328 137"
+        />
+        <rect
+          className="jzm7-side-wheel"
+          x="157"
+          y="72"
+          width="46"
+          height="90"
+          rx="13"
+        />
+        <path
+          className="jzm7-side-wheel-detail"
+          d="M167 96H193M167 108H193M167 120H193M167 132H193M167 144H193"
+        />
+        <rect
+          className="jzm7-side-wheel-button"
+          x="153"
+          y="169"
+          width="54"
+          height="49"
+          rx="10"
         />
         <rect
           className="jzm7-side-button"
-          x="10"
-          y="82"
-          width="22"
-          height="44"
-          rx="5"
+          x="18"
+          y="214"
+          width="24"
+          height="67"
+          rx="11"
         />
         <rect
           className="jzm7-side-button"
-          x="10"
-          y="145"
-          width="22"
-          height="44"
-          rx="5"
+          x="18"
+          y="278"
+          width="24"
+          height="67"
+          rx="11"
+        />
+        <rect
+          className="jzm7-side-led"
+          x="176"
+          y="196"
+          width="8"
+          height="8"
+          rx="2"
+        />
+        <path
+          className="jzm7-side-logo"
+          d="M180 481L192 493L180 505L168 493L180 481ZM180 481V505M168 493H192"
         />
       </svg>
     </div>
+  );
+}
+
+function ProfileTabIcon() {
+  return (
+    <svg
+      className="jzm7-profile-tab-icon"
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+    >
+      <path d="M2 5h16M2 10h16M2 15h16" />
+      <circle cx="7" cy="5" r="2" />
+      <circle cx="14" cy="10" r="2" />
+      <circle cx="10" cy="15" r="2" />
+    </svg>
+  );
+}
+
+function BatteryIcon() {
+  return (
+    <svg className="jzm7-battery-icon" viewBox="0 0 28 16" aria-hidden="true">
+      <rect x="1" y="1" width="23" height="14" rx="4" />
+      <rect x="4" y="4" width="15" height="8" rx="2" />
+      <path d="M26 5v6" />
+    </svg>
   );
 }
 
@@ -796,21 +642,11 @@ function ButtonEditor({
   updateBinding,
   captureBinding,
   setCaptureBinding,
-  diagnostic,
-  diagnosticLog,
-  startDiagnostic,
-  stopDiagnostic,
-  copyDiagnosticLog,
 }: {
   profile: MouseProfile;
   updateBinding(id: MouseButtonId, patch: Partial<ButtonBinding>): void;
   captureBinding: MouseButtonId | null;
   setCaptureBinding(id: MouseButtonId | null): void;
-  diagnostic: boolean;
-  diagnosticLog: string;
-  startDiagnostic(): void;
-  stopDiagnostic(): void;
-  copyDiagnosticLog(): void;
 }) {
   const sideButtons: Array<{
     id: MouseButtonId;
@@ -945,38 +781,6 @@ function ButtonEditor({
           })}
           </div>
           <SideKeyMouseGraphic />
-        </div>
-        <div className="jzm7-diagnostic">
-          {!diagnostic ? (
-            <button className="jzm7-button subtle" onClick={startDiagnostic}>
-              按键诊断
-            </button>
-          ) : (
-            <>
-              <div className="jzm7-diagnostic-copy">
-                保持窗口在前台，分别按靠近滚轮的键和后侧的键各一次。
-              </div>
-              <textarea
-                aria-label="按键诊断日志"
-                readOnly
-                value={diagnosticLog}
-              />
-              <div className="jzm7-diagnostic-actions">
-                <button
-                  className="jzm7-button subtle"
-                  onClick={copyDiagnosticLog}
-                >
-                  复制日志
-                </button>
-                <button
-                  className="jzm7-button primary"
-                  onClick={stopDiagnostic}
-                >
-                  停止并恢复
-                </button>
-              </div>
-            </>
-          )}
         </div>
       </section>
     </div>

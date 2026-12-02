@@ -23,18 +23,42 @@ test("launches the shell and opens core settings", async () => {
     ).toHaveText(["Battery Hub", "JZM7鼠标驱动", "媒体整理"]);
 
     await page.getByRole("button", { name: "JZM7鼠标驱动" }).click();
+    await expect(page.locator(".jzm7-config-rail")).toBeVisible();
+    await expect(page.locator(".jzm7-battery-pill")).toContainText("电量");
+    await expect(page.locator(".jzm7-device-card")).toHaveCount(0);
+    await expect(page.locator(".jzm7-page-title")).toHaveCount(0);
+    await expect(page.locator(".jzm7-config-rail-note")).toHaveCount(0);
     await expect(
-      page.getByRole("heading", { name: "JZM7 鼠标驱动" }),
-    ).toBeVisible();
-    await expect(page.getByRole("tab")).toHaveText(["侧键", "宏", "性能"]);
-    await expect(page.getByRole("tab", { name: "侧键" })).toHaveAttribute(
+      page.getByRole("button", { name: "按键诊断" }),
+    ).toHaveCount(0);
+    const headerActionsBox = await page
+      .locator(".jzm7-page-header .jzm7-actions")
+      .boundingBox();
+    const batteryBox = await page.locator(".jzm7-battery-pill").boundingBox();
+    expect(headerActionsBox).not.toBeNull();
+    expect(batteryBox).not.toBeNull();
+    expect(
+      Math.abs(
+        headerActionsBox!.y +
+          headerActionsBox!.height / 2 -
+          (batteryBox!.y + batteryBox!.height / 2),
+      ),
+    ).toBeLessThan(4);
+    expect(headerActionsBox!.x).toBeLessThan(batteryBox!.x);
+    const innerTabs = page.locator(".jzm7-tabs");
+    await expect(innerTabs.getByRole("tab")).toHaveText(["侧键", "宏", "性能"]);
+    const innerTabsBox = await innerTabs.boundingBox();
+    expect(innerTabsBox).not.toBeNull();
+    expect(innerTabsBox!.width).toBeGreaterThanOrEqual(300);
+    expect(innerTabsBox!.height).toBeGreaterThanOrEqual(56);
+    await expect(innerTabs.getByRole("tab", { name: "侧键" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     await expect(
       page.getByRole("heading", { name: "侧键映射" }),
     ).toBeVisible();
-    await page.getByRole("tab", { name: "性能" }).click();
+    await innerTabs.getByRole("tab", { name: "性能" }).click();
     await expect(
       page.locator(".jzm7-field select").filter({ hasText: "1000 Hz" }),
     ).toHaveCount(1);
@@ -55,7 +79,19 @@ test("launches the shell and opens core settings", async () => {
     ).toHaveCount(0);
 
     const profileChips = page.locator(".jzm7-profile-chip");
-    await expect(profileChips.first().locator("span")).toHaveCount(0);
+    await expect(profileChips.first()).toHaveAttribute("aria-selected", "true");
+    const firstProfileBox = await profileChips.nth(0).boundingBox();
+    const secondProfileBox = await profileChips.nth(1).boundingBox();
+    expect(firstProfileBox).not.toBeNull();
+    expect(secondProfileBox).not.toBeNull();
+    expect(secondProfileBox!.y).toBeGreaterThan(
+      firstProfileBox!.y + firstProfileBox!.height - 2,
+    );
+    const configRailBox = await page.locator(".jzm7-config-rail").boundingBox();
+    const workspaceBox = await page.locator(".jzm7-workspace").boundingBox();
+    expect(configRailBox).not.toBeNull();
+    expect(workspaceBox).not.toBeNull();
+    expect(workspaceBox!.width).toBeGreaterThan(configRailBox!.width * 2.5);
     await profileChips.nth(1).click();
     await expect(page.getByRole("button", { name: "取消修改" })).toBeVisible();
     await page.getByRole("button", { name: "取消修改" }).click();
@@ -64,16 +100,22 @@ test("launches the shell and opens core settings", async () => {
       page.getByRole("button", { name: "取消修改" }),
     ).toHaveCount(0);
 
-    await page.getByRole("tab", { name: "侧键" }).click();
+    await innerTabs.getByRole("tab", { name: "侧键" }).click();
     await expect(
       page.getByRole("heading", { name: "侧键映射" }),
     ).toBeVisible();
     await expect(page.locator(".jzm7-side-config-box")).toHaveCount(2);
     const sideCard = page.locator(".jzm7-card.jzm7-side-card");
     const sideConfigBoxes = page.locator(".jzm7-side-config-box");
+    await expect(page.locator(".jzm7-side-mouse-graphic svg")).toHaveAttribute(
+      "viewBox",
+      "0 0 360 600",
+    );
     const sideCardBox = await sideCard.boundingBox();
     expect(sideCardBox).not.toBeNull();
-    expect(sideCardBox!.width).toBeLessThanOrEqual(760);
+    expect(
+      Math.abs(sideCardBox!.width - workspaceBox!.width),
+    ).toBeLessThan(12);
     await expect(sideCard.getByText("靠近滚轮", { exact: true })).toHaveCount(
       0,
     );
@@ -115,7 +157,7 @@ test("launches the shell and opens core settings", async () => {
       page.getByRole("button", { name: "取消修改" }),
     ).toHaveCount(0);
 
-    await page.getByRole("tab", { name: "宏" }).click();
+    await innerTabs.getByRole("tab", { name: "宏" }).click();
     await page.getByRole("button", { name: "新建宏" }).click();
     const macroName = page.locator(".jzm7-macro-name");
     await expect(macroName).toHaveValue("新宏");
